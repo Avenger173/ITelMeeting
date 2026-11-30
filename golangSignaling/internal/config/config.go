@@ -22,6 +22,7 @@ type Config struct {
 	DBPort     int
 	DBUser     string
 	DBPassword string
+	RTC        RTCConfig
 }
 
 func ResolvePath() string {
@@ -61,7 +62,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		ConfigPath: path,
 		ListenHost: cfgFile.Section("server").Key("listen_host").MustString("0.0.0.0"),
-		ListenPort: cfgFile.Section("server").Key("listen_port").MustInt(9002),
+		ListenPort: cfgFile.Section("server").Key("listen_port").MustInt(9001),
 
 		DBDriver:   strings.ToUpper(cfgFile.Section("database").Key("driver").MustString("QMYSQL")),
 		DBName:     cfgFile.Section("database").Key("database_name").MustString("smartmeet"),
@@ -73,6 +74,10 @@ func Load() (Config, error) {
 
 	if cfg.DBDriver != "QMYSQL" {
 		return Config{}, fmt.Errorf("first GO version only supports QMYSQL,got %s", cfg.DBDriver)
+	}
+	cfg.RTC, err = loadRTCConfig(cfgFile)
+	if err != nil {
+		return Config{}, err
 	}
 
 	return cfg, nil
@@ -95,7 +100,7 @@ func (c Config) DSN() string {
 
 func (c Config) StartupSummary() string {
 	return fmt.Sprintf(
-		`path=%q listen=%q dbDriver=%q dbName=%q dbHost=%q dbPort=%d dbUser=%q`,
+		`path=%q listen=%q dbDriver=%q dbName=%q dbHost=%q dbPort=%d dbUser=%q rtcEnabled=%t`,
 		c.ConfigPath,
 		c.ListenAddr(),
 		c.DBDriver,
@@ -103,5 +108,6 @@ func (c Config) StartupSummary() string {
 		c.DBHost,
 		c.DBPort,
 		c.DBUser,
+		c.RTC.Enabled,
 	)
 }

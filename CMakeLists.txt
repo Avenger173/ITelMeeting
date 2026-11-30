@@ -1,6 +1,11 @@
  cmake_minimum_required(VERSION 3.16)
 
-project(SmartMeet VERSION 0.1 LANGUAGES CXX)
+project(SmartMeet VERSION 0.1 LANGUAGES C CXX)
+include(cmake/SmartMeetMsvcDeps.cmake)
+
+if(POLICY CMP0112)
+    cmake_policy(SET CMP0112 NEW)
+endif()
 
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOMOC ON)
@@ -37,17 +42,57 @@ link_directories("${MRWEBRTC_LIB_DIR}")
 
 set(PROJECT_SOURCES
         main.cpp
+        workbenchwindow.cpp
+        workbenchwindow.h
+        apppaths.cpp
+        apppaths.h
+        meetingchatclient.cpp
+        meetingchatclient.h
+        sharedrecordercontroller.cpp
+        sharedrecordercontroller.h
         mainwindow.cpp
         mainwindow.h
+        mainwindow_rtc.cpp
         mainwindow.ui
         aiassistantdialog.cpp
         aiassistantdialog.h
         aiassistantdialog.ui
+        audiodenoiser.cpp
+        audiodenoiser.h
         aidetectionclient.cpp
         aidetectionclient.h
         aisegmentationclient.cpp
         aisegmentationclient.h
         resources.qrc
+        rtc/rtcsession.cpp
+        rtc/rtcsession.h
+)
+
+set(RNNOISE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rnnoise")
+if(NOT EXISTS "${RNNOISE_ROOT}/src/rnnoise_data.c" OR NOT EXISTS "${RNNOISE_ROOT}/src/rnnoise_data.h")
+    message(FATAL_ERROR "RNNoise model sources are not in Git. Run: python third_party/rnnoise/fetch_model.py")
+endif()
+add_library(rnnoise STATIC
+    ${RNNOISE_ROOT}/src/denoise.c
+    ${RNNOISE_ROOT}/src/rnn.c
+    ${RNNOISE_ROOT}/src/pitch.c
+    ${RNNOISE_ROOT}/src/kiss_fft.c
+    ${RNNOISE_ROOT}/src/celt_lpc.c
+    ${RNNOISE_ROOT}/src/nnet.c
+    ${RNNOISE_ROOT}/src/nnet_default.c
+    ${RNNOISE_ROOT}/src/parse_lpcnet_weights.c
+    ${RNNOISE_ROOT}/src/rnnoise_data.c
+    ${RNNOISE_ROOT}/src/rnnoise_tables.c
+)
+target_include_directories(rnnoise
+    PUBLIC
+        ${RNNOISE_ROOT}/include
+    PRIVATE
+        ${RNNOISE_ROOT}/src
+)
+set_target_properties(rnnoise PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -96,6 +141,7 @@ set(FFMPEG_LIBS
 )
 target_link_libraries(SmartMeet
   PRIVATE
+  rnnoise
   Qt${QT_VERSION_MAJOR}::Widgets
   Qt${QT_VERSION_MAJOR}::Network
   Qt${QT_VERSION_MAJOR}::Sql
@@ -111,6 +157,11 @@ target_link_libraries(SmartMeet
   "$<$<NOT:$<CONFIG:Debug>>:D:/Opencv/opencv-4.8.0-windows/opencv/build/x64/vc16/lib/opencv_world480.lib>"
   mrwebrtc
 )
+target_include_directories(SmartMeet PRIVATE "${RNNOISE_ROOT}/include")
+if(MSVC)
+    target_compile_options(SmartMeet PRIVATE /utf-8)
+endif()
+include(cmake/SmartMeetRtc.cmake)
 #自动拷贝DLL文件到构建目录(仅适用windows+fffmpeg DLL)
 add_custom_command(TARGET SmartMeet POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -122,11 +173,13 @@ add_custom_command(TARGET SmartMeet POST_BUILD
   "${MRWEBRTC_LIB_DIR}/mrwebrtc.dll"
   $<TARGET_FILE_DIR:SmartMeet>
 )
-add_custom_command(TARGET SmartMeet POST_BUILD
+add_custom_target(smartmeet_client_config
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:SmartMeet>"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
   "${CMAKE_CURRENT_SOURCE_DIR}/smartmeet.ini"
-  $<TARGET_FILE_DIR:SmartMeet>
+  "$<TARGET_FILE_DIR:SmartMeet>/smartmeet.ini"
 )
+add_dependencies(SmartMeet smartmeet_client_config)
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
 # If you are developing for iOS or macOS you should consider setting an
 # explicit, fixed bundle identifier manually though.

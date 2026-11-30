@@ -1,23 +1,34 @@
 package server
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"golangsignaling/internal/config"
+	"golangsignaling/internal/livekitadmin"
 	"golangsignaling/internal/storage"
 
 	"github.com/gorilla/websocket"
 )
 
 type Hub struct {
-	store *storage.Store
+	agentGrants     map[[32]byte]agentGrant
+	recorders       map[string]*recorderRun
+	chatStore       meetingChatStore
+	transcriptStore meetingTranscriptStore
+	roomMeetings    map[string]*meetingSession
+	store           *storage.Store
+	rtc             config.RTCConfig
+	rtcAdmin        participantRemover
+	mediaControls   map[*Client]bool
+	shareStops      map[*Client]*shareStopRequest
 
 	upgrader websocket.Upgrader
 
@@ -26,11 +37,18 @@ type Hub struct {
 	roomHostStream     map[string]string
 	roomCoHosts        map[string]map[string]struct{}
 	roomWhiteboardLock map[string]bool
+	roomKicks          map[string]map[string]*kickState
+	rtcRequestSequence uint64
 }
 
-func NewHub(store *storage.Store) *Hub {
-	return &Hub{
-		store: store,
+func NewHub(store *storage.Store, rtcOptions ...config.RTCConfig) *Hub {
+	hub := &Hub{
+		agentGrants:   make(map[[32]byte]agentGrant),
+		recorders:     make(map[string]*recorderRun),
+		roomMeetings:  make(map[string]*meetingSession),
+		store:         store,
+		mediaControls: make(map[*Client]bool),
+		shareStops:    make(map[*Client]*shareStopRequest),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -38,7 +56,22 @@ func NewHub(store *storage.Store) *Hub {
 		roomHostStream:     make(map[string]string),
 		roomCoHosts:        make(map[string]map[string]struct{}),
 		roomWhiteboardLock: make(map[string]bool),
+		roomKicks:          make(map[string]map[string]*kickState),
 	}
+	if store != nil {
+		hub.chatStore = store
+		hub.transcriptStore = store
+	}
+	if len(rtcOptions) > 0 {
+		hub.rtc = rtcOptions[0]
+		if hub.rtc.Enabled {
+			admin, err := livekitadmin.New(hub.rtc)
+			if err == nil {
+				hub.rtcAdmin = admin
+			}
+		}
+	}
+	return hub
 }
 
 func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
@@ -69,13 +102,37 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Client) readLoop() {
+	c.readLoopWithHeartbeat(15*time.Second, 45*time.Second)
+}
+
+func (c *Client) readLoopWithHeartbeat(interval, timeout time.Duration) {
 	c.conn.SetReadLimit(1024 * 1024)
+	_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
+	c.conn.SetPongHandler(func(string) error { return c.conn.SetReadDeadline(time.Now().Add(timeout)) })
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if c.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)) != nil {
+					_ = c.conn.Close()
+					return
+				}
+			}
+		}
+	}()
 
 	for {
 		_, data, err := c.conn.ReadMessage()
 		if err != nil {
 			return
 		}
+		_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
 		if err := c.hub.handleRawMessage(c, data); err != nil {
 			log.Printf("handle message failed: %v", err)
 		}
@@ -100,12 +157,25 @@ func (h *Hub) onSocketClosed(c *Client) {
 
 	h.mu.Lock()
 	delete(h.clients, c)
+	for identity, grant := range h.agentGrants {
+		if grant.client == c {
+			delete(h.agentGrants, identity)
+		}
+	}
+	recorderRoom := ""
+	if run := c.recorder; run != nil && h.recorders[run.meeting.Room] == run {
+		recorderRoom = run.meeting.Room
+		h.stopRecorderLocked(recorderRoom)
+	}
 	h.mu.Unlock()
 
 	_ = c.conn.Close()
 
 	if room != "" {
 		h.broadcastMembers(room)
+	}
+	if recorderRoom != "" {
+		h.broadcastMembers(recorderRoom)
 	}
 
 	log.Printf("client disconnected")
@@ -116,8 +186,43 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 	if err := json.Unmarshal(raw, &base); err != nil {
 		return err
 	}
+	h.mu.RLock()
+	isRecorder := c.recorder != nil
+	h.mu.RUnlock()
+	if isRecorder {
+		if base.Type == "ping" {
+			_ = c.sendJSON(pongMessage{Type: "pong"})
+		} else {
+			h.recorderMessage(c, raw)
+		}
+		return nil
+	}
 
 	switch base.Type {
+	case "agent_revoke":
+		h.revokeAgentGrants(c)
+	case "agent_grant":
+		var request struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(raw, &request); err != nil {
+			return err
+		}
+		h.handleAgentGrant(c, request.RequestID)
+	case "recorder_attach":
+		var message struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &message); err != nil {
+			return err
+		}
+		h.handleRecorderAttach(c, message.Token)
+	case "recorder_control":
+		var message recorderControl
+		if err := json.Unmarshal(raw, &message); err != nil {
+			return err
+		}
+		h.handleRecorderControl(c, message)
 	case "auth_register":
 		var msg authRegisterMessage
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -156,6 +261,20 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 			return err
 		}
 		h.handleWhiteboard(c, raw, msg)
+	case "chat_history":
+		var msg chatHistoryRequest
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return err
+		}
+		h.handleChatHistory(c, msg)
+	case "transcript_history":
+		var request chatHistoryRequest
+		if err := json.Unmarshal(raw, &request); err != nil {
+			return err
+		}
+		h.handleTranscriptHistory(c, request)
+	case "recorder_record":
+		h.handleTranscriptSubmission(c, raw)
 	case "cmd":
 		var msg cmdMessage
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -164,6 +283,12 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 		h.handleCmd(c, msg)
 	case "ping":
 		_ = c.sendJSON(pongMessage{Type: "pong"})
+	case "rtc_token":
+		var msg rtcTokenRequest
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return err
+		}
+		h.handleRTCToken(c, msg)
 	default:
 		log.Printf("unsupported type: %s", base.Type)
 	}
@@ -248,10 +373,14 @@ func (h *Hub) handleAuthLogin(c *Client, msg authLoginMessage) {
 		return
 	}
 
-	c.auth = AuthState{
+	code := h.activateLogin(c, AuthState{
 		Authed: true,
 		User:   row.User,
 		Role:   row.Role,
+	})
+	if code != "" {
+		_ = c.sendJSON(authFailMessage{Type: "auth_fail", Code: code, Msg: "该账号已在线，请先退出原客户端，或使用其他账号"})
+		return
 	}
 
 	_ = c.sendJSON(authOKMessage{
@@ -275,6 +404,15 @@ func (h *Hub) handleJoin(c *Client, msg joinMessage) {
 	if room == "" || stream == "" {
 		return
 	}
+	if stream != room+"_"+c.auth.User {
+		_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "identity_mismatch", Msg: "流标识与登录身份不匹配"})
+		return
+	}
+	session := make([]byte, 16)
+	if _, err := rand.Read(session); err != nil {
+		_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "unavailable", Msg: "无法创建入房会话，请稍后重试"})
+		return
+	}
 
 	info := &ClientInfo{
 		Room:       room,
@@ -284,43 +422,60 @@ func (h *Hub) handleJoin(c *Client, msg joinMessage) {
 		Video:      boolOr(msg.Video, true),
 		Publishing: boolOr(msg.Pub, false),
 		Share:      boolOr(msg.Share, false),
+		RTCSession: hex.EncodeToString(session),
 	}
 
-	var duplicates []*Client
-
 	h.mu.Lock()
+	if c.closing || h.memberBlockedLocked(room, c.auth.User) {
+		h.mu.Unlock()
+		_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "room_removed", Msg: "你已被移出本场会议，请联系主持人"})
+		return
+	}
+	if c.info != nil && c.info.Room == room && c.info.Stream == stream {
+		h.mu.Unlock()
+		h.broadcastMembers(room)
+		return
+	}
 	for peer := range h.clients {
 		if peer == c || peer.info == nil {
 			continue
 		}
 		if peer.info.Room == room && peer.info.Stream == stream {
-			duplicates = append(duplicates, peer)
-			peer.info = nil
+			h.mu.Unlock()
+			_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "account_in_use", Msg: "该账号已在会议中，请使用其他账号"})
+			return
 		}
 	}
+	previousRoom := h.removeClientFromRoomLocked(c)
 	c.info = info
+	if h.roomMeetings[room] == nil {
+		h.roomMeetings[room] = &meetingSession{MeetingSession: storage.MeetingSession{ID: rand.Text(), Room: room, StartedMS: nowMs()}}
+	}
+	c.meeting = h.roomMeetings[room]
 	if _, ok := h.roomHostStream[room]; !ok {
 		h.roomHostStream[room] = stream
 	}
 	h.mu.Unlock()
 
-	for _, peer := range duplicates {
-		_ = peer.conn.Close()
+	if previousRoom != "" && previousRoom != room {
+		h.broadcastMembers(previousRoom)
 	}
 
-	_ = h.store.AppendMeetingEvent(
-		room,
-		"join",
-		info.User,
-		info.Stream,
-		"",
-		map[string]any{
-			"audio": info.Audio,
-			"video": info.Video,
-			"pub":   info.Publishing,
-			"share": info.Share,
-		},
-	)
+	if h.store != nil {
+		_ = h.store.AppendMeetingEvent(
+			room,
+			"join",
+			info.User,
+			info.Stream,
+			"",
+			map[string]any{
+				"audio": info.Audio,
+				"video": info.Video,
+				"pub":   info.Publishing,
+				"share": info.Share,
+			},
+		)
+	}
 
 	h.broadcastMembers(room)
 }
@@ -358,9 +513,7 @@ func (h *Hub) handleUpdate(c *Client, msg updateMessage) {
 	if msg.Pub != nil {
 		info.Publishing = *msg.Pub
 	}
-	if msg.Share != nil {
-		info.Share = *msg.Share
-	}
+	shareCompletion := h.updateShareLocked(c, msg.Share, msg.ShareRequestID)
 
 	newAudio := info.Audio
 	newVideo := info.Video
@@ -398,51 +551,9 @@ func (h *Hub) handleUpdate(c *Client, msg updateMessage) {
 	}
 
 	h.broadcastMembers(room)
-}
-
-func (h *Hub) handleChat(c *Client, msg chatMessage) {
-	h.mu.RLock()
-	info := c.info
-	h.mu.RUnlock()
-
-	if info == nil {
-		return
+	if shareCompletion != nil {
+		h.completeShareStop(shareCompletion)
 	}
-
-	room := strings.TrimSpace(msg.Room)
-	if room == "" || room != info.Room {
-		return
-	}
-
-	content := strings.TrimSpace(msg.Content)
-	if content == "" {
-		return
-	}
-	if len(content) > 500 {
-		content = content[:500]
-	}
-
-	msgID := strings.TrimSpace(msg.MsgID)
-	if msgID == "" {
-		msgID = info.Stream + "_" + time.Now().Format("20060102150405.000")
-	}
-
-	out := chatBroadcastMessage{
-		Type:    "chat",
-		Room:    room,
-		User:    info.User,
-		Stream:  info.Stream,
-		Content: content,
-		MsgID:   msgID,
-		TS:      nowMs(),
-		Ver:     1,
-	}
-
-	for _, peer := range h.clientsInRoom(room) {
-		_ = peer.sendJSON(out)
-	}
-
-	log.Printf("[CHAT] room=%s from=%s len=%d", room, info.Stream, len(content))
 }
 
 func (h *Hub) handleWhiteboard(c *Client, raw []byte, msg whiteboardMessage) {
@@ -514,145 +625,16 @@ func (h *Hub) handleCmd(c *Client, msg cmdMessage) {
 	if room == "" || to == "" || action == "" {
 		return
 	}
-
-	h.mu.Lock()
-	if c.info == nil || c.info.Room != room {
-		h.mu.Unlock()
+	if action == "kick" {
+		h.handleKick(c, room, to)
+		return
+	}
+	if normalized := mediaAction(action); normalized != "" {
+		h.handleMediaControl(c, room, to, normalized)
 		return
 	}
 
-	senderInfo := *c.info
-	fromStream := senderInfo.Stream
-	hostStream := h.roomHostStream[room]
-	if hostStream == "" {
-		h.mu.Unlock()
-		return
-	}
-
-	senderIsHost := fromStream == hostStream
-	_, senderIsCohost := h.roomCoHosts[room][fromStream]
-	if !(senderIsHost || senderIsCohost) {
-		h.mu.Unlock()
-		return
-	}
-
-	target := h.findClientByRoomStreamLocked(room, to)
-	if target == nil || target.info == nil {
-		h.mu.Unlock()
-		return
-	}
-
-	targetIsHost := to == hostStream
-	_, targetIsCohost := h.roomCoHosts[room][to]
-
-	log.Printf("[CMD] room=%s from=%s to=%s action=%s", room, fromStream, to, action)
-
-	ctrlAction := action
-	needBroadcast := false
-	needCloseTarget := false
-	var kickRoom string
-
-	switch action {
-	case "kick":
-		if !senderIsHost && (targetIsHost || targetIsCohost) {
-			h.mu.Unlock()
-			return
-		}
-		needCloseTarget = true
-		needBroadcast = true
-		kickRoom = h.removeClientFromRoomLocked(target)
-		delete(h.roomCoHosts[room], to)
-	case "set_host":
-		if !senderIsHost || targetIsHost {
-			h.mu.Unlock()
-			return
-		}
-		h.roomHostStream[room] = to
-		delete(h.roomCoHosts[room], to)
-		needBroadcast = true
-	case "set_cohost":
-		if !senderIsHost || targetIsHost {
-			h.mu.Unlock()
-			return
-		}
-		if h.roomCoHosts[room] == nil {
-			h.roomCoHosts[room] = make(map[string]struct{})
-		}
-		h.roomCoHosts[room][to] = struct{}{}
-		needBroadcast = true
-	case "unset_cohost":
-		if !senderIsHost {
-			h.mu.Unlock()
-			return
-		}
-		delete(h.roomCoHosts[room], to)
-		needBroadcast = true
-	case "mute_audio":
-		if !senderIsHost && (targetIsHost || targetIsCohost) {
-			h.mu.Unlock()
-			return
-		}
-		target.info.Audio = false
-		needBroadcast = true
-	case "unmute_audio", "restore_audio", "audio_on":
-		if !senderIsHost && (targetIsHost || targetIsCohost) {
-			h.mu.Unlock()
-			return
-		}
-		target.info.Audio = true
-		ctrlAction = "unmute_audio"
-		needBroadcast = true
-	case "mute_video":
-		if !senderIsHost && (targetIsHost || targetIsCohost) {
-			h.mu.Unlock()
-			return
-		}
-		target.info.Video = false
-		needBroadcast = true
-	case "unmute_video", "restore_video", "video_on":
-		if !senderIsHost && (targetIsHost || targetIsCohost) {
-			h.mu.Unlock()
-			return
-		}
-		target.info.Video = true
-		ctrlAction = "unmute_video"
-		needBroadcast = true
-	case "stop_share":
-		if !senderIsHost && (targetIsHost || targetIsCohost) {
-			h.mu.Unlock()
-			return
-		}
-		target.info.Share = false
-		needBroadcast = true
-	default:
-		h.mu.Unlock()
-		log.Printf("[CMD] unsupported action: %s", action)
-		return
-	}
-
-	targetConn := target
-	h.mu.Unlock()
-
-	_ = targetConn.sendJSON(ctrlMessage{
-		Type:   "ctrl",
-		Action: ctrlAction,
-		To:     to,
-		By:     fromStream,
-	})
-
-	_ = h.store.AppendMeetingEvent(room, ctrlAction, senderInfo.User, fromStream, to, nil)
-
-	if needCloseTarget {
-		_ = targetConn.conn.Close()
-	}
-
-	if needBroadcast {
-		if kickRoom != "" {
-			h.broadcastMembers(kickRoom)
-		} else {
-			h.broadcastMembers(room)
-		}
-	}
+	h.handleRoomControl(c, room, to, action)
 }
 
 func (h *Hub) clientsInRoom(room string) []*Client {
@@ -683,7 +665,23 @@ func (h *Hub) removeClientFromRoomLocked(c *Client) string {
 	}
 
 	leaving := *c.info
+	if pending := h.takeShareStopLocked(c); pending != nil {
+		go h.failShareStop(pending, "target_left")
+	}
+	h.cancelRTCRequestsLocked(c)
 	c.info = nil
+	c.meeting = nil
+	roomOccupied := false
+	for peer := range h.clients {
+		if peer.info != nil && peer.info.Room == leaving.Room {
+			roomOccupied = true
+			break
+		}
+	}
+	if !roomOccupied {
+		h.stopRecorderLocked(leaving.Room)
+		delete(h.roomMeetings, leaving.Room)
+	}
 
 	if cohosts, ok := h.roomCoHosts[leaving.Room]; ok {
 		delete(cohosts, leaving.Stream)
@@ -707,14 +705,16 @@ func (h *Hub) detachClientRoomLocked(c *Client, reason string) string {
 	leaving := *c.info
 	room := h.removeClientFromRoomLocked(c)
 
-	_ = h.store.AppendMeetingEvent(
-		leaving.Room,
-		"leave",
-		leaving.User,
-		leaving.Stream,
-		"",
-		map[string]any{"reason": reason},
-	)
+	if h.store != nil {
+		_ = h.store.AppendMeetingEvent(
+			leaving.Room,
+			"leave",
+			leaving.User,
+			leaving.Stream,
+			"",
+			map[string]any{"reason": reason},
+		)
+	}
 
 	return room
 }
@@ -741,6 +741,17 @@ func (h *Hub) broadcastMembers(room string) {
 	}
 
 	if len(roomInfos) == 0 {
+		// Preserve in-flight removals until their remote result is known.
+		pending := false
+		for _, state := range h.roomKicks[room] {
+			if state.pending {
+				pending = true
+				break
+			}
+		}
+		if !pending {
+			delete(h.roomKicks, room)
+		}
 		delete(h.roomHostStream, room)
 		delete(h.roomCoHosts, room)
 		delete(h.roomWhiteboardLock, room)
@@ -757,8 +768,7 @@ func (h *Hub) broadcastMembers(room string) {
 
 	hostStream := h.roomHostStream[room]
 	if _, ok := live[hostStream]; !ok {
-		sort.Strings(streams)
-		hostStream = streams[0]
+		hostStream = h.chooseHostLocked(room, streams)
 		h.roomHostStream[room] = hostStream
 	}
 
@@ -797,17 +807,35 @@ func (h *Hub) broadcastMembers(room string) {
 	}
 
 	lockState := h.roomWhiteboardLock[room]
+	recorderState := "off"
+	var run *recorderRun
+	var recorderWorker *Client
+	var recorderMembers []recorderMember
+	if run = h.recorders[room]; run != nil {
+		recorderState = run.state
+		recorderWorker = run.worker
+		recorderMembers = h.recorderMembersLocked(run)
+	}
+	meetingID := ""
+	if meeting := h.roomMeetings[room]; meeting != nil {
+		meetingID = meeting.ID
+	}
 	h.mu.Unlock()
 
 	msg := membersMessage{
-		Type:    "members",
-		Room:    room,
-		Members: members,
-		WBLock:  lockState,
+		RecorderState: recorderState,
+		SessionID:     meetingID,
+		Type:          "members",
+		Room:          room,
+		Members:       members,
+		WBLock:        lockState,
 	}
 
 	for _, c := range roomClients {
 		_ = c.sendJSON(msg)
+	}
+	if run != nil && recorderWorker != nil {
+		_ = recorderWorker.sendJSON(map[string]any{"type": "recorder_members", "run_id": run.id, "members": recorderMembers})
 	}
 }
 

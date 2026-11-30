@@ -29,11 +29,12 @@ public:
 signals:
     // 发送 RGB888 图像帧
     void frameCaptured(const QImage &frame);
+    void captureSourceApplied(int mode, quint64 revision);
     void segmentationFrameReady(const QImage &frame);
 
 public slots:
     void captureLoop();
-    void setCaptureMode(int mode); // 0: camera, 1: screen
+    quint64 setCaptureMode(int mode);
     void setShareTarget(int screenIndex, quint64 windowId); // 共享目标: 屏幕/窗口
     void setTargetFps(int fps); // 输出节流帧率
     void setShareMaxSize(int maxW, int maxH); // 共享上限分辨率
@@ -61,6 +62,7 @@ private:
     int currentDeviceIndex = 0;
 
     CaptureMode captureMode = CaptureMode::Camera;
+    quint64 sourceRevision = 0;
     int shareScreenIndex = 0;
     quint64 shareWindowId = 0;
     int targetFps = 30;

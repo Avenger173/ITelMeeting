@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -14,21 +15,27 @@ type AuthState struct {
 }
 
 type ClientInfo struct {
-	Room       string
-	User       string
-	Stream     string
-	Audio      bool
-	Video      bool
-	Publishing bool
-	Share      bool
+	Room            string
+	User            string
+	Stream          string
+	Audio           bool
+	Video           bool
+	Publishing      bool
+	Share           bool
+	RTCSession      string // Random per-join generation; carried in signed RTC metadata.
+	LastShareStopID string
 }
 
 type Client struct {
-	conn    *websocket.Conn
-	hub     *Hub
-	writeMu sync.Mutex
-	auth    AuthState
-	info    *ClientInfo
+	conn        *websocket.Conn
+	hub         *Hub
+	writeMu     sync.Mutex
+	auth        AuthState
+	info        *ClientInfo
+	meeting     *meetingSession
+	recorder    *recorderRun
+	closing     bool
+	rtcRequests map[uint64]context.CancelFunc
 }
 
 type baseMessage struct {
@@ -58,11 +65,12 @@ type joinMessage struct {
 }
 
 type updateMessage struct {
-	Type  string `json:"type"`
-	Audio *bool  `json:"audio,omitempty"`
-	Video *bool  `json:"video,omitempty"`
-	Pub   *bool  `json:"pub,omitempty"`
-	Share *bool  `json:"share,omitempty"`
+	ShareRequestID string `json:"share_request_id,omitempty"`
+	Type           string `json:"type"`
+	Audio          *bool  `json:"audio,omitempty"`
+	Video          *bool  `json:"video,omitempty"`
+	Pub            *bool  `json:"pub,omitempty"`
+	Share          *bool  `json:"share,omitempty"`
 }
 
 type leaveMessage struct {
@@ -124,10 +132,11 @@ type pongMessage struct {
 }
 
 type ctrlMessage struct {
-	Type   string `json:"type"`
-	Action string `json:"action"`
-	To     string `json:"to"`
-	By     string `json:"by"`
+	RequestID string `json:"request_id,omitempty"`
+	Type      string `json:"type"`
+	Action    string `json:"action"`
+	To        string `json:"to"`
+	By        string `json:"by"`
 }
 
 type memberSnapshot struct {
@@ -141,21 +150,12 @@ type memberSnapshot struct {
 }
 
 type membersMessage struct {
-	Type    string           `json:"type"`
-	Room    string           `json:"room"`
-	Members []memberSnapshot `json:"members"`
-	WBLock  bool             `json:"wb_lock"`
-}
-
-type chatBroadcastMessage struct {
-	Type    string `json:"type"`
-	Room    string `json:"room"`
-	User    string `json:"user"`
-	Stream  string `json:"stream"`
-	Content string `json:"content"`
-	MsgID   string `json:"msg_id"`
-	TS      int64  `json:"ts"`
-	Ver     int    `json:"ver"`
+	RecorderState string           `json:"recorder_state"`
+	SessionID     string           `json:"session_id,omitempty"`
+	Type          string           `json:"type"`
+	Room          string           `json:"room"`
+	Members       []memberSnapshot `json:"members"`
+	WBLock        bool             `json:"wb_lock"`
 }
 
 func boolOr(v *bool, def bool) bool {

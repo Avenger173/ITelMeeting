@@ -3,6 +3,7 @@
 
 
 #include <QMainWindow>
+#include <QJsonObject>
 #include <QTimer>           // 定时器
 #include <QFile>            // 文件读写
 #include <QAudioFormat>     // 音频格式描述
@@ -39,6 +40,8 @@
 #include <atomic>           // 原子变量
 #include <memory>           // 智能指针
 #include "aidetectionclient.h"
+#include "meetingchatclient.h"
+#include "sharedrecordercontroller.h"
 
 // =========================
 // 项目内部模块头文件
@@ -75,6 +78,7 @@ QT_END_NAMESPACE
 
 class AiAssistantDialog;
 class AiSegmentationClient;
+class RtcSession;
 
 // =========================================================
 // MainWindow：项目总控类
@@ -83,6 +87,16 @@ class AiSegmentationClient;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
+    SharedRecorderController* sharedRecorder = nullptr;
+    QAction* startSharedRecorderAction = nullptr;
+    QAction* stopSharedRecorderAction = nullptr;
+    QString sharedRecorderState = QStringLiteral("off");
+    MeetingChatClient* meetingChat = nullptr;
+    MeetingChatClient* meetingTranscript = nullptr;
+    QPlainTextEdit* transcriptLog = nullptr;
+    QLabel* transcriptHistoryStatus = nullptr;
+    QLabel* chatHistoryStatus = nullptr;
+    QHash<QString,QString> pendingChatMessages;
 
 public:
     MainWindow(QWidget *parent = nullptr); // 构造：初始化 UI 与各子系统
@@ -130,6 +144,16 @@ private slots:
     QString buildRtmpPlayUrl(const QString &stream) const;
 
 private:
+    bool rtcEnabled = false;
+    RtcSession *rtcSession = nullptr;
+    QString rtcTokenRequestId;
+    int rtcRetryCount = 0;
+    quint64 rtcEpoch = 0;
+    void ensureRtcSession();
+    void requestRtcToken();
+    void stopRtcSession();
+    void syncRtcMedia();
+    void handleRtcToken(const QJsonObject& message);
     // =====================================================
     // 成员状态模型（由服务端 members 快照驱动）
     // =====================================================
@@ -209,10 +233,13 @@ private:
     void applyLocalVideoSource();                            // 应用摄像头/共享源切换
     void applyBeautyToWorker();                              // 同步美颜参数到采集线程
     void applyAiVirtualBackgroundToWorker();                 // 同步 A2 虚拟背景参数到采集线程
+    void applyAudioDenoiseToWorker();                        // 同步 A4 麦克风降噪参数到采集线程
     void setBeautyMode(const QString &modeName, int level);  // 设置美颜模式与强度
+    void setAudioDenoiseMode(const QString &modeName);       // 设置 A4 麦克风降噪模式
     void setAiVirtualBackgroundMode(const QString &modeName); // 设置 A2 虚拟背景模式
     void setAiVirtualBackgroundColor(const QColor &color, const QString &displayName); // 设置 A2 纯色背景
     void chooseAiVirtualBackgroundImage();                   // 选择 A2 图片背景
+    void saveAudioDenoisePrefs() const;                      // 持久化 A4 麦克风降噪配置
     void saveAiVirtualBackgroundPrefs() const;               // 持久化 A2 虚拟背景配置
     void saveAiDetectionPrefs() const;                       // 持久化 A3 检测配置
     void setAiDetectionPreviewEnabled(bool enabled);         // 设置 A3 本地预览调试开关
@@ -288,6 +315,8 @@ private:
     bool isRecording = false;       // 是否处于 AV 录制态
     AvRecorder *recorder = nullptr; // 录制器
     bool camRecording = false;      // 摄像头视频录制标志
+    QString recordingFilePath;      // 当前录制的绝对路径
+    void finishRecording(bool showSavedDialog);
     int recFps = 30;                // 录制帧率
     qint64 lastPushMs = 0;          // 上次推送录制时间（调试/节流）
     std::shared_ptr<std::atomic_int> videoQueueDepthToken = std::make_shared<std::atomic_int>(0); // 编码在途帧计数
@@ -349,6 +378,8 @@ private:
     QString aiServiceBaseUrl = "http://127.0.0.1:18080";     // AI 服务基地址
     int aiTimeoutMs = 600000;                                  // AI 请求超时
     QString aiAssistantName = QStringLiteral("AI助手");       // AI 助手显示名
+    bool audioDenoiseEnabled = false;                          // A4 麦克风降噪总开关
+    QString audioDenoiseMode = QStringLiteral("off");         // A4 模式：off/standard/strong
     AiSegmentationClient *aiSegmentationClient = nullptr;     // A2 分割客户端（P2，不接主链）
     AiDetectionClient *aiDetectionClient = nullptr;           // A3 检测客户端（P2/P3，仅本地预览）
     bool aiVirtualBackgroundEnabled = false;                  // A2 虚拟背景总开关
@@ -411,7 +442,6 @@ private:
     QPushButton *sendChatButton = nullptr;       // 聊天发送按钮
     QPushButton *askAiButton = nullptr;          // AI 助手按钮
     QSet<QString> seenChatMsgIds;                // 已显示聊天消息 ID（去重）
-    quint64 chatLocalSeq = 0;                    // 本地聊天自增序号
     AiAssistantDialog *aiAssistantDialog = nullptr; // AI 助手弹窗
     QAction *selfMicToggleAction = nullptr;      // “静音我自己”菜单动作
     QAction *selfCamToggleAction = nullptr;      // “关闭我的摄像头”菜单动作
@@ -424,6 +454,9 @@ private:
     QAction *virtualBgImageAction = nullptr;     // “虚拟背景-图片背景”
     QAction *aiDetectOffAction = nullptr;        // “A3 目标检测-关闭”
     QAction *aiDetectPreviewAction = nullptr;    // “A3 目标检测-本地预览调试”
+    QAction *audioDenoiseOffAction = nullptr;    // “A4 麦克风降噪-关闭”
+    QAction *audioDenoiseStandardAction = nullptr; // “A4 麦克风降噪-标准”
+    QAction *audioDenoiseStrongAction = nullptr; // “A4 麦克风降噪-增强”
 
     // 宫格单卡片数据结构
     struct RemoteTile {
@@ -447,6 +480,10 @@ private:
     bool focusMode = false;                      // 是否处于焦点模式
     bool focusPreviewFullScreen = false;         // 焦点是否全屏预览
     bool localScreenShareOn = false;             // 本端是否屏幕共享中
+    bool shareSourcePending = false;
+    bool shareStateAwaitingEcho = false;
+    quint64 pendingSourceRevision = 0;
+    QString pendingStopShareRequest;
     int shareScreenIndex = 0;                    // 共享屏幕索引
 
     // ===== 美颜状态 =====

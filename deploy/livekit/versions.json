@@ -1,0 +1,12 @@
+{
+  "server": {
+    "version": "1.13.11",
+    "url": "https://github.com/livekit/livekit/releases/download/v1.13.11/livekit_1.13.11_linux_amd64.tar.gz",
+    "sha256": "1e9ee90ca301e1842b2887fc77cb122759756a9c8aeb4334ee91de3325ec43fb"
+  },
+  "windows_cpp_sdk": {
+    "version": "1.13.1",
+    "url": "https://github.com/livekit/client-sdk-cpp/releases/download/v1.13.1/livekit-sdk-windows-x64-1.13.1.zip",
+    "sha256": "6696ee87c78b958bdbf70e5eb39bf85e1c7528ca2a707e6c13b042c8e4360b9d"
+  }
+}

@@ -17,6 +17,10 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from PIL import Image
 from pydantic import BaseModel, Field
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
+from meeting_agent import MeetingAgent, MeetingAgentRequest, AgentError
 
 try:
     import onnxruntime as ort
@@ -32,6 +36,7 @@ PIL_BILINEAR = Image.Resampling.BILINEAR if hasattr(Image, "Resampling") else Im
 
 @dataclass
 class ServiceConfig:
+    agent_backend_url: str = "http://192.168.16.132:9001"
     assistant_name: str = "AI助手"
     provider_mode: str = "auto"
     fallback_to_local: bool = True
@@ -115,6 +120,7 @@ def _load_config() -> ServiceConfig:
         parser.read(path, encoding="utf-8")
 
     cfg = ServiceConfig(
+        agent_backend_url=os.getenv("SMARTMEET_AGENT_BACKEND_URL",parser.get("meeting_agent","backend_url",fallback="http://192.168.16.132:9001")).strip(),
         assistant_name=parser.get("assistant", "name", fallback="AI助手").strip() or "AI助手",
         provider_mode=parser.get("assistant", "provider_mode", fallback="auto").strip().lower() or "auto",
         fallback_to_local=parser.getboolean("assistant", "fallback_to_local", fallback=True),
@@ -567,6 +573,23 @@ app = FastAPI(
     description="SmartMeet 本地 AI 助手与人像分割服务",
 )
 
+MEETING_AGENT = MeetingAgent(CONFIG)
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(request, error):
+    if request.url.path == '/meeting-agent':
+        return JSONResponse(status_code=422,content={'detail':'invalid_agent_request'})
+    return await request_validation_exception_handler(request,error)
+
+
+@app.post('/meeting-agent')
+async def meeting_agent(request: MeetingAgentRequest):
+    try:
+        return await MEETING_AGENT.run(request)
+    except AgentError as error:
+        raise HTTPException(status_code=error.status,detail=error.code) from None
+
 
 class AssistantRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
@@ -843,6 +866,7 @@ def healthz() -> dict:
         "assistant_name": CONFIG.assistant_name,
         "provider_mode": CONFIG.provider_mode,
         "llm_ready": _llm_ready(CONFIG),
+        "meeting_agent_ready": _llm_ready(CONFIG) and CONFIG.provider_mode in ('auto','openai_compatible'),
         "llm_model": CONFIG.llm_model or "rule-based-v1",
         "segment_ready": SEGMENTER.ready,
         "segment_backend": CONFIG.segment_backend,
@@ -860,6 +884,8 @@ def healthz() -> dict:
 
 @app.post("/assistant", response_model=AssistantResponse)
 async def assistant(req: AssistantRequest) -> AssistantResponse:
+    if req.assistant_mode == 'meeting':
+        raise HTTPException(status_code=400,detail='use_authorized_meeting_agent')
     start = time.perf_counter()
     mode = CONFIG.provider_mode
 

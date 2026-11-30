@@ -11,7 +11,7 @@
 
 如果文件名或节点名不同，可以在：
 
-- [ai_service.ini](/d:/QTcoding/SmartMeet/pythonAiService/ai_service.ini)
+- 从 [ai_service.example.ini](../ai_service.example.ini) 复制生成本机 `ai_service.ini`（不入 Git）
 
 里调整：
 

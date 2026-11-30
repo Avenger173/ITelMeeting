@@ -323,10 +323,12 @@ void VideoCapture::captureLoop()
 {
     // 输出节流（默认 30fps，可动态调整）
     qint64 lastSend = 0;    //初始化 lastSend 记录上一次发送帧的时间戳，用于帧率控制
+    quint64 appliedSourceRevision = 0;
 
     while (running) {
         QImage img;
         CaptureMode mode = CaptureMode::Camera;
+        quint64 frameSourceRevision = 0;
 
         int fpsHint = 30;
         int shareMaxW = 1920;
@@ -345,6 +347,7 @@ void VideoCapture::captureLoop()
         {
             QMutexLocker locker(&mutex);
             mode = captureMode;
+            frameSourceRevision = sourceRevision;
             fpsHint = std::clamp(targetFps, 8, 30);//std::clamp 限制目标帧率在 8-30fps 之间，避免帧率设置不合理
             shareMaxW = std::max(640, shareMaxWidth);
             shareMaxH = std::max(360, shareMaxHeight);
@@ -482,10 +485,15 @@ void VideoCapture::captureLoop()
         //帧数据存储与发送
         {
             QMutexLocker locker(&mutex);
+            if (mode != captureMode || frameSourceRevision != sourceRevision) continue;
             lastFrame = img;
         }
         lastSend = QDateTime::currentMSecsSinceEpoch();
         emit frameCaptured(img);//发送 frameCaptured 信号，将处理后的帧对外暴露（供编码 / 显示等后续环节使用）
+        if (appliedSourceRevision != frameSourceRevision) {
+            appliedSourceRevision = frameSourceRevision;
+            emit captureSourceApplied(static_cast<int>(mode), frameSourceRevision);
+        }
     }
 }
 
@@ -760,11 +768,12 @@ void VideoCapture::applyBeautyFilter(cv::Mat &frame, int style, int level)
 }
 
 //切换采集模式（摄像头或屏幕共享）
-void VideoCapture::setCaptureMode(int mode)
+quint64 VideoCapture::setCaptureMode(int mode)
 {
     QMutexLocker locker(&mutex);
     CaptureMode newMode = (mode == 1) ? CaptureMode::Screen : CaptureMode::Camera;
-    if (captureMode == newMode) return;
+    ++sourceRevision;
+    if (captureMode == newMode) return sourceRevision;
 
     captureMode = newMode;
     qInfo() << "[VideoCapture] mode ->" << (captureMode == CaptureMode::Screen ? "screen" : "camera");
@@ -778,6 +787,7 @@ void VideoCapture::setCaptureMode(int mode)
             cap.release();
         }
     }
+    return sourceRevision;
 }
 
 //设置屏幕共享目标（屏幕索引或窗口句柄）

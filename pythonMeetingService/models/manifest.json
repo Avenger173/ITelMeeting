@@ -1,0 +1,11 @@
+{
+  "name": "sensevoice-int8-2024-07-17",
+  "backend": "sherpa-onnx",
+  "archive_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+  "archive_sha256": "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
+  "archive_bytes": 163002883,
+  "archive_prefix": "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/",
+  "source": "https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html",
+  "release_asset_id": 288366523,
+  "files": ["model.int8.onnx", "tokens.txt", "LICENSE", "README.md", "test_wavs/zh.wav", "test_wavs/en.wav"]
+}

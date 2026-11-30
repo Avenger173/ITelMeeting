@@ -29,10 +29,37 @@ CMakeFiles/
 *.log
 
 # Python AI service
+/pythonAiService/ai_service.ini
 pythonAiService/.venv/
 pythonAiService/__pycache__/
+pythonAiService/tests/__pycache__/
 pythonAiService/*.pyc
 pythonAiService/ai_service.local.ini
+/golangSignaling/signalserver.ini
+
+# Generated caches and model weights
+**/__pycache__/
+*.pyc
+*.pyo
+*.onnx
+*.pth
+*.pt
+/third_party/rnnoise/src/rnnoise_data.c
+/third_party/rnnoise/src/rnnoise_data.h
+/third_party/rnnoise/src/rnnoise_data_little.c
+/third_party/rnnoise/src/rnnoise_data_little.h
+/third_party/rnnoise/rnnoise_data-*.tar.gz
+
+# Local test capture
+/20261127_134144.jpg
+
+# Meeting ASR service
+pythonMeetingService/.venv/
+pythonMeetingService/**/__pycache__/
+pythonMeetingService/*.local.ini
+pythonMeetingService/models/sensevoice/
+golangSignaling/deploy/linux/__pycache__/
+experiments/**/__pycache__/
 
 # Others
 *.DS_Store

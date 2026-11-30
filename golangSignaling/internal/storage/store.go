@@ -55,7 +55,8 @@ func (s *Store) InitSchema() error {
 		user VARCHAR(128) NOT NULL,
 		password_hash VARCHAR(128) NOT NULL,
 		role VARCHAR(32) NOT NULL DEFAULT 'member',
-		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE KEY idx_users_user_unique(user)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 	`
 	const eventsSQL = `
@@ -75,10 +76,42 @@ func (s *Store) InitSchema() error {
 	if _, err := s.db.Exec(usersSQL); err != nil {
 		return fmt.Errorf("create users failed: %w", err)
 	}
+	if err := s.ensureUniqueUsernames(); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(eventsSQL); err != nil {
 		return fmt.Errorf("create meeting_events failed: %w", err)
 	}
 
+	if err := s.initMeetingChatSchema(); err != nil {
+		return err
+	}
+	return s.initTranscriptSchema()
+}
+
+// Existing databases may predate the username constraint. Keep valid unique
+// indexes regardless of their name, and never delete accounts to resolve conflicts.
+func (s *Store) ensureUniqueUsernames() error {
+	const indexSQL = `
+	SELECT COUNT(*) FROM (
+		SELECT INDEX_NAME
+		FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'
+		GROUP BY INDEX_NAME
+		HAVING MIN(NON_UNIQUE) = 0 AND COUNT(*) = 1
+			AND MIN(COLUMN_NAME) = 'user' AND MAX(SUB_PART) IS NULL
+	) AS username_unique_indexes;
+	`
+	var count int
+	if err := s.db.QueryRow(indexSQL).Scan(&count); err != nil {
+		return fmt.Errorf("check username unique index failed: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := s.db.Exec(`ALTER TABLE users ADD UNIQUE KEY idx_users_user_unique(user)`); err != nil {
+		return fmt.Errorf("add username unique index failed (resolve existing duplicate usernames before retrying): %w", err)
+	}
 	return nil
 }
 

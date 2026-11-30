@@ -1,6 +1,9 @@
 ﻿#include "mainwindow.h"
 #include "aiassistantdialog.h"
+#include "apppaths.h"
+#include <QUuid>
 #include "aisegmentationclient.h"
+#include "rtc/rtcsession.h"
 #include "./ui_mainwindow.h"
 #include <QImage>
 #include <QPixmap>
@@ -28,12 +31,16 @@
 #include <QToolButton>
 #include <QSlider>
 #include <QSignalBlocker>
+#include <QHostAddress>
+#include <QNetworkProxy>
+#include <QCameraDevice>
 #include <QSettings>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QTextStream>
 #include <QStringConverter>
 #include <QDir>
+#include <QDesktopServices>
 #include <QStatusBar>
 #include <QSizePolicy>
 #include <algorithm>
@@ -132,14 +139,11 @@ MainWindow::MainWindow(QWidget *parent)
     qInfo() << "[Build] SmartMeet" << __DATE__ << __TIME__;
 
     setWindowTitle("SmartMeet视频会议系统");
-    //音视频设备检测与下拉框填充
-    for (int i = 0; i < 5; ++i) {
-        cv::VideoCapture temp(i);
-        if (temp.isOpened()) {
-            ui->cameraDevicecomboBox->addItem("摄像头" + QString::number(i), i);
-            temp.release();
-        }
-    }
+    // Enumerate device metadata only. Opening each camera here interferes with
+    // an already-publishing instance, even when this window only receives.
+    const auto cameras = QMediaDevices::videoInputs();
+    for (int i = 0; i < cameras.size(); ++i)
+        ui->cameraDevicecomboBox->addItem(cameras[i].description(), i);
     for (const auto &device : QMediaDevices::audioInputs()) {
         ui->audioDevicecomboBox->addItem(device.description());
     }
@@ -202,12 +206,19 @@ MainWindow::MainWindow(QWidget *parent)
             qWarning() << "[AI Detect] request failed:" << reason;
         }
     });
-    appendRoomEvent(QString("部署配置已加载：%1 | 信令=%2 | RTMP=%3")
-                        .arg(activeDeployProfile, signalUrl, rtmpPublishBaseUrl));
+    appendRoomEvent(rtcEnabled
+        ? QString("部署配置已加载：%1 | 信令=%2 | 媒体=WebRTC").arg(activeDeployProfile, signalUrl)
+        : QString("部署配置已加载：%1 | 信令=%2 | RTMP=%3").arg(activeDeployProfile, signalUrl, rtmpPublishBaseUrl));
     if (aiAssistantEnabled && !aiServiceBaseUrl.isEmpty()) {
         appendRoomEvent(QString("AI 助手已启用：%1").arg(aiServiceBaseUrl));
     } else {
         appendRoomEvent("AI 助手未启用");
+    }
+    if (audioDenoiseEnabled) {
+        appendRoomEvent(QString("A4 麦克风降噪已按配置启用：%1")
+                            .arg(audioDenoiseMode == QStringLiteral("strong")
+                                     ? QStringLiteral("增强")
+                                     : QStringLiteral("标准")));
     }
     if (aiVirtualBackgroundEnabled) {
         if (aiVirtualBackgroundMode == QStringLiteral("blur")) {
@@ -284,24 +295,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 
 QString MainWindow::resolveAppConfigPath() const
 {
-    const QString envPath = qEnvironmentVariable("SMARTMEET_CONFIG").trimmed();
-    if (!envPath.isEmpty() && QFileInfo::exists(envPath)) {
-        return QDir::fromNativeSeparators(QFileInfo(envPath).absoluteFilePath());
-    }
-
-    const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
-        QDir(appDir).filePath("smartmeet.ini"),
-        QDir::current().filePath("smartmeet.ini"),
-        QDir(QDir(appDir).absoluteFilePath("..")).filePath("smartmeet.ini"),
-        QDir(QDir(appDir).absoluteFilePath("../..")).filePath("smartmeet.ini")
-    };
-    for (const QString &candidate : candidates) {
-        if (QFileInfo::exists(candidate)) {
-            return QDir::fromNativeSeparators(QFileInfo(candidate).absoluteFilePath());
-        }
-    }
-    return QDir::fromNativeSeparators(QDir(appDir).filePath("smartmeet.ini"));
+    return AppPaths::configFile();
 }
 
 void MainWindow::loadAppConfig()
@@ -328,6 +322,11 @@ void MainWindow::loadAppConfig()
     }
 
     const QString profilePrefix = QString("profile.%1/").arg(profile);
+    const QString transport = settings.value(profilePrefix + "media_transport",
+                                              settings.value("media/transport", "rtmp")).toString().trimmed().toLower();
+    rtcEnabled = transport == QStringLiteral("webrtc");
+    if (transport != QStringLiteral("rtmp") && !rtcEnabled)
+        qWarning() << "[Config] unknown media transport; using RTMP";
     const QString loadedSignal = settings.value(profilePrefix + "signal_url",
                                                 settings.value("network/signal_url", signalUrl)).toString().trimmed();
     const QString loadedPublish = settings.value(profilePrefix + "rtmp_publish_base",
@@ -342,6 +341,10 @@ void MainWindow::loadAppConfig()
                                                settings.value("ai/timeout_ms", aiTimeoutMs)).toInt();
     const QString loadedAiName = settings.value(profilePrefix + "ai_assistant_name",
                                                 settings.value("ai/assistant_name", aiAssistantName)).toString().trimmed();
+    const bool loadedAudioDenoiseEnabled = settings.value(profilePrefix + "audio_denoise_enabled",
+                                                          settings.value("audio/denoise_enabled", audioDenoiseEnabled)).toBool();
+    const QString loadedAudioDenoiseMode = settings.value(profilePrefix + "audio_denoise_mode",
+                                                          settings.value("audio/denoise_mode", audioDenoiseMode)).toString().trimmed();
     const bool loadedVirtualBgEnabled = settings.value(profilePrefix + "ai_virtual_bg_enabled",
                                                        settings.value("ai/virtual_bg_enabled", aiVirtualBackgroundEnabled)).toBool();
     const QString loadedVirtualBgMode = settings.value(profilePrefix + "ai_virtual_bg_mode",
@@ -384,6 +387,8 @@ void MainWindow::loadAppConfig()
     aiAssistantEnabled = loadedAiEnabled;
     aiTimeoutMs = loadedAiTimeout > 0 ? loadedAiTimeout : aiTimeoutMs;
     if (!loadedAiName.isEmpty()) aiAssistantName = loadedAiName;
+    audioDenoiseEnabled = loadedAudioDenoiseEnabled;
+    if (!loadedAudioDenoiseMode.isEmpty()) audioDenoiseMode = loadedAudioDenoiseMode.trimmed().toLower();
     aiVirtualBackgroundEnabled = loadedVirtualBgEnabled;
     if (!loadedVirtualBgMode.isEmpty()) aiVirtualBackgroundMode = loadedVirtualBgMode.trimmed().toLower();
     if (!loadedVirtualBgColor.isEmpty()) {
@@ -420,6 +425,11 @@ void MainWindow::loadAppConfig()
     aiServiceBaseUrl = normalizedUrlBase(aiServiceBaseUrl);
     aiTimeoutMs = qMax(1000, aiTimeoutMs);
     aiAssistantName = aiAssistantName.trimmed().isEmpty() ? QStringLiteral("AI助手") : aiAssistantName.trimmed();
+    audioDenoiseMode = audioDenoiseMode.trimmed().toLower();
+    if (audioDenoiseMode != QStringLiteral("standard") && audioDenoiseMode != QStringLiteral("strong")) {
+        audioDenoiseMode = QStringLiteral("off");
+    }
+    audioDenoiseEnabled = audioDenoiseEnabled && audioDenoiseMode != QStringLiteral("off");
     aiVirtualBackgroundMode = aiVirtualBackgroundMode.trimmed().toLower();
     if (aiVirtualBackgroundMode != QStringLiteral("blur")
         && aiVirtualBackgroundMode != QStringLiteral("color")
@@ -444,11 +454,14 @@ void MainWindow::loadAppConfig()
     qInfo() << "[Config] loaded profile=" << activeDeployProfile
             << "path=" << appConfigPath
             << "signal=" << signalUrl
+            << "mediaTransport=" << (rtcEnabled ? "webrtc" : "rtmp")
             << "rtmpPublish=" << rtmpPublishBaseUrl
             << "rtmpPlay=" << rtmpPlayBaseUrl
             << "aiEnabled=" << aiAssistantEnabled
             << "aiService=" << aiServiceBaseUrl
             << "aiTimeoutMs=" << aiTimeoutMs
+            << "audioDenoiseEnabled=" << audioDenoiseEnabled
+            << "audioDenoiseMode=" << audioDenoiseMode
             << "aiVirtualBgEnabled=" << aiVirtualBackgroundEnabled
             << "aiVirtualBgMode=" << aiVirtualBackgroundMode
             << "aiVirtualBgColor=" << aiVirtualBackgroundColor.name(QColor::HexRgb)
@@ -522,12 +535,18 @@ void MainWindow::updateMeetingHeaderUi()
         else if (connecting) signalText = compact ? QStringLiteral("连接中") : QStringLiteral("信令连接中");
         else signalText = compact ? QStringLiteral("离线") : QStringLiteral("信令离线");
         signalBadgeLabel->setText(signalText);
+        if (sharedRecorderState != "off") {
+            const QString recorderText = sharedRecorderState == "receiving" ? QStringLiteral("共享音轨记录中") : QStringLiteral("共享记录器准备中");
+            signalBadgeLabel->setText(signalText+" | "+recorderText);
+        }
         signalBadgeLabel->setToolTip(signalText);
     }
 
     if (auto *shareBadgeLabel = findChild<QLabel*>("shareBadgeLabel")) {
         QString shareText;
-        if (localScreenShareOn) {
+        if (shareSourcePending) {
+            shareText = QStringLiteral("视频源切换中");
+        } else if (localScreenShareOn) {
             shareText = compact
                             ? QStringLiteral("共享中")
                             : QStringLiteral("共享:%1").arg(shareSourceName.isEmpty() ? QStringLiteral("屏幕") : shareSourceName);
@@ -535,7 +554,7 @@ void MainWindow::updateMeetingHeaderUi()
             shareText = compact ? QStringLiteral("未共享") : QStringLiteral("共享:关");
         }
         shareBadgeLabel->setText(shareText);
-        shareBadgeLabel->setToolTip(localScreenShareOn
+        shareBadgeLabel->setToolTip(shareSourcePending ? QStringLiteral("正在切换视频源，请稍候") : localScreenShareOn
                                         ? QStringLiteral("当前共享源: %1").arg(shareSourceName.isEmpty() ? QStringLiteral("屏幕") : shareSourceName)
                                         : QStringLiteral("当前未开启屏幕共享"));
     }
@@ -683,11 +702,17 @@ void MainWindow::applyResponsiveLayout()
 // 开始会议主流程：启动采集、编码、推流并同步状态
 void MainWindow::on_startMeetingButton_clicked()
 {
+    if (rtcEnabled && (!signalAuthed || !memberStates.contains(selfStream))) {
+        appendRoomEvent("请先登录并加入房间，再开始音视频");
+        return;
+    }
     localScreenShareOn=false;
     meetingStopped = false;
     audioStopped = false;
-    localAudioOn = true;
-    localVideoOn = true;
+    if (!rtcEnabled) {
+        localAudioOn = true;
+        localVideoOn = true;
+    }
     // 设为未初始化，保证本次会议首次应用策略时也会输出档位日志
     adaptiveProfileLevel = -1;
     adaptiveStressScore = 0;
@@ -709,13 +734,20 @@ void MainWindow::on_startMeetingButton_clicked()
         return;
     }
     appendRoomEvent(QString("房间: %1 用户流: %2").arg(roomId, selfStream));
-    currentPushUrl = buildRtmpPublishUrl(selfStream);
+    currentPushUrl = rtcEnabled ? QString() : buildRtmpPublishUrl(selfStream);
 
     if (!videoWorker) {
         videoWorker = new VideoCapture;
         videoThread = new QThread(this);
         videoThread->setObjectName("videoThread");
         videoWorker->moveToThread(videoThread);
+        connect(videoWorker, &VideoCapture::captureSourceApplied, this, [this](int mode, quint64 revision) {
+            if (meetingStopped || revision != pendingSourceRevision || mode != (localScreenShareOn ? 1 : 0)) return;
+            shareSourcePending = false;
+            shareStateAwaitingEcho = true;
+            sendSignalUpdate();
+            refreshSelfControlActions();
+        });
 
         connect(videoThread, &QThread::started, videoWorker, &VideoCapture::captureLoop);
         connect(videoThread, &QThread::finished, videoWorker, &QObject::deleteLater, Qt::UniqueConnection);
@@ -731,6 +763,13 @@ void MainWindow::on_startMeetingButton_clicked()
             localLabel->setPixmap(QPixmap::fromImage(previewImage).scaled(
                 localLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
             self->requestAiDetectionPreview(img);
+            if (self->rtcEnabled) {
+                self->latestRemoteFrames.insert(self->selfStream, img);
+                self->applyTileFrame(self->selfStream, img);
+                if (self->focusMode && self->focusedStream == self->selfStream && self->ui->remoteVideolabel)
+                    self->ui->remoteVideolabel->setPixmap(QPixmap::fromImage(img).scaled(
+                        self->ui->remoteVideolabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            }
             if (self->camRecording && self->recorder && self->recorder->isOpen()) {
                 self->recorder->pushVideoFrame(img);
             }
@@ -769,6 +808,20 @@ void MainWindow::on_startMeetingButton_clicked()
         applyLocalVideoSource();
         applyBeautyToWorker();
         applyAiVirtualBackgroundToWorker();
+    }
+    if (rtcEnabled) {
+        ensureRtcSession();
+        videoWorker->setTargetFps(30);
+        videoWorker->setShareMaxSize(1280, 720);
+        videoSendConn = connect(videoWorker, &VideoCapture::frameCaptured,
+                                rtcSession, &RtcSession::feedVideo, Qt::DirectConnection);
+        startAudioCapture();
+        if (audioWorker) audioSendConn = connect(audioWorker, &AudioCapture::audioFrameReady,
+                                                 rtcSession, &RtcSession::feedAudio, Qt::DirectConnection);
+        syncRtcMedia();
+        requestRtcToken();
+        appendRoomEvent("RTC 音视频采集已启动，正在发布媒体轨道");
+        return;
     }
     //编码/推流线程初始化，均以高优先级启动
     if (!encThread) {
@@ -935,13 +988,15 @@ void MainWindow::on_startMeetingButton_clicked()
 // 结束会议主流程：停止拉流/推流并按顺序回收线程与资源
 void MainWindow::on_stopMeetingButton_clicked()
 {
+    if (rtcEnabled) stopRtcSession();
     if (stopMeetingInProgress) {
         qDebug() << "[Mainwindow] 会议停止流程执行中（重复调用忽略）";
         return;
     }
     stopMeetingInProgress = true;
+    finishRecording(false);
 
-    if (meetingStopped) {
+    if (meetingStopped && !signalConnected && !videoWorker && !audioWorker) {
         qDebug() << "[Mainwindow] 会议已停止（重复调用忽略）";
         stopMeetingInProgress = false;
         return;
@@ -954,6 +1009,10 @@ void MainWindow::on_stopMeetingButton_clicked()
     adaptiveStressScore = 0;
     localScreenShareOn=false;
     qInfo() << "[Mainwindow] 开始停止会议";
+    shareSourcePending = false;
+    shareStateAwaitingEcho = false;
+    pendingSourceRevision = 0;
+    pendingStopShareRequest.clear();
 
     if (signalConnected) {
         sendSignalUpdate();
@@ -1139,10 +1198,12 @@ void MainWindow::startAudioCapture()
             return;
         }
 
+        applyAudioDenoiseToWorker();
         audioThread->start(QThread::HighPriority);
     }
 
     if (recordConn) disconnect(recordConn);
+    applyAudioDenoiseToWorker();
     QPointer<MainWindow> self(this);
     recordConn = connect(audioWorker, &AudioCapture::audioFrameReady, this,
             [self](const QByteArray &data){
@@ -1202,7 +1263,8 @@ void MainWindow::applyLocalVideoSource()
 
     //不能走QueuedConnection:captureLoop常驻会导致槽不执行
     videoWorker->setTargetFps(targetFps);
-    videoWorker->setCaptureMode(mode);
+    shareSourcePending = true;
+    pendingSourceRevision = videoWorker->setCaptureMode(mode);
     if (mode != 1) {
         applyAiVirtualBackgroundToWorker();
     } else {
@@ -1225,6 +1287,12 @@ void MainWindow::applyBeautyToWorker()
     videoWorker->setBeautyStyle(style);
     videoWorker->setBeautyLevel(level);
     videoWorker->setBeautyEnabled(level>0&&style>0);
+}
+
+void MainWindow::applyAudioDenoiseToWorker()
+{
+    if (!audioWorker) return;
+    audioWorker->setDenoiseConfig(audioDenoiseEnabled, audioDenoiseMode);
 }
 
 void MainWindow::applyAiVirtualBackgroundToWorker()
@@ -1399,6 +1467,16 @@ QImage MainWindow::buildAiDetectionPreviewFrame(const QImage &frame) const
 }
 //将 AI 虚拟背景的配置参数，持久化保存到应用的 INI 格式配置文件中
 //校验路径 → 创建配置对象 → 写入参数 → 同步落盘
+void MainWindow::saveAudioDenoisePrefs() const
+{
+    if (appConfigPath.isEmpty()) return;
+
+    QSettings settings(appConfigPath, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("audio/denoise_enabled"), audioDenoiseEnabled);
+    settings.setValue(QStringLiteral("audio/denoise_mode"), audioDenoiseMode);
+    settings.sync();
+}
+
 void MainWindow::saveAiVirtualBackgroundPrefs() const
 {
     if (appConfigPath.isEmpty()) return;
@@ -1420,6 +1498,36 @@ void MainWindow::saveAiDetectionPrefs() const
     settings.setValue(QStringLiteral("ai/detect_enabled"), aiDetectionEnabled);
     settings.setValue(QStringLiteral("ai/detect_preview_enabled"), aiDetectionPreviewEnabled);
     settings.sync();
+}
+
+void MainWindow::setAudioDenoiseMode(const QString &modeName)
+{
+    QString normalized = modeName.trimmed().toLower();
+    if (normalized != QStringLiteral("standard") && normalized != QStringLiteral("strong")) {
+        normalized = QStringLiteral("off");
+    }
+
+    const bool enabled = (normalized != QStringLiteral("off"));
+    const bool changed = (audioDenoiseEnabled != enabled)
+                         || (audioDenoiseMode != normalized);
+
+    audioDenoiseEnabled = enabled;
+    audioDenoiseMode = normalized;
+    saveAudioDenoisePrefs();
+    applyAudioDenoiseToWorker();
+    refreshSelfControlActions();
+
+    if (!changed) return;
+
+    if (!enabled) {
+        appendRoomEvent(QStringLiteral("A4 麦克风降噪已关闭"));
+        return;
+    }
+
+    appendRoomEvent(QStringLiteral("A4 麦克风降噪已开启：%1")
+                        .arg(normalized == QStringLiteral("strong")
+                                 ? QStringLiteral("增强")
+                                 : QStringLiteral("标准")));
 }
 
 void MainWindow::setAiDetectionPreviewEnabled(bool enabled)
@@ -2232,6 +2340,7 @@ void MainWindow::triggerLoginAction(bool registerFirst)
 // 退出登录：断开信令并清理登录态
 void MainWindow::on_logoutButton_clicked()
 {
+    if (rtcEnabled) on_stopMeetingButton_clicked();
     appendRoomEvent("手动退出登录");
     manualSignalDisconnect = true;
     resetSignalReconnectState();
@@ -2319,36 +2428,94 @@ void MainWindow::sendSignalAuthRegister()
 // 录制按钮入口：开始 AV 录制
 void MainWindow::on_startRecordButton_clicked()
 {
-    if(recorder&&recorder->isOpen()){
-        recorder->close();
-    }
-    if(!recorder){
-        recorder=new AvRecorder(this);
-    }
-
-    const int W=640,H=480,FPS=30,SR=44100;
-    const QString filename=QDateTime::currentDateTime().toString("'record_av_'yyyyMMdd_hhmmss'.mp4'");
-
-    if(!recorder->openAV(filename,W,H,FPS,SR)){
-        QMessageBox::warning(this,"错误","openAV失败");
+    if (recorder && recorder->isOpen()) {
+        QMessageBox::information(this, "正在录制", "请先停止当前录制，再开始新的录制。");
         return;
     }
 
-    camRecording=true;// 视频线程开始push
-    isRecording=true;// 标记音频线程也能push
+    QString directoryError;
+    const QString directory = AppPaths::recordingsDirectory(&directoryError);
+    if (directory.isEmpty()) {
+        QMessageBox::warning(this, "录制目录配置", directoryError);
+        return;
+    }
+    QSettings prefs("SmartMeet", "SmartMeet");
+    if (!QDir().mkpath(directory)) {
+        QMessageBox::warning(this, "录制目录不可用", QString("无法创建录制目录，请检查磁盘和写入权限，或修改 smartmeet.ini 的 recording/directory。\n%1")
+            .arg(QDir::toNativeSeparators(directory)));
+        return;
+    }
 
-    QMessageBox::information(this,"提示",QString("开始AV录制: %1").arg(filename));
+    const QString suggestedName = QString("record_av_%1.mp4")
+        .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss_zzz"));
+    QFileDialog dialog(this, "保存会议录制", directory);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.setNameFilter("MP4 视频 (*.mp4)");
+    dialog.setDefaultSuffix("mp4");
+    dialog.selectFile(suggestedName);
+    if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return;
+    if (shuttingDown) return;
+
+    const QFileInfo selected(dialog.selectedFiles().first());
+    if (selected.suffix().compare("mp4", Qt::CaseInsensitive) != 0) {
+        QMessageBox::warning(this, "文件格式", "请使用 .mp4 扩展名保存会议录制。");
+        return;
+    }
+    const QString filename = selected.absoluteFilePath();
+    if (!QDir().mkpath(selected.absolutePath())) {
+        QMessageBox::warning(this, "录制失败", "无法创建所选录制目录，请选择可写入的位置。");
+        return;
+    }
+
+    if (!recorder) recorder = new AvRecorder(this);
+    camRecording = false;
+    isRecording = false;
+    recordingFilePath.clear();
+    const int W = 640, H = 480, FPS = 30, SR = 44100;
+    if (!recorder->openAV(filename, W, H, FPS, SR)) {
+        QMessageBox::warning(this, "录制失败", QString("无法开始录制，请检查保存位置和编码器。\n%1")
+            .arg(QDir::toNativeSeparators(filename)));
+        return;
+    }
+
+    recordingFilePath = filename;
+    prefs.setValue("recording/last_directory", selected.absolutePath());
+    camRecording = true;
+    isRecording = true;
+    appendRoomEvent(QString("开始录制：%1").arg(QDir::toNativeSeparators(filename)));
 }
 
 // 录制按钮入口：停止 AV 录制
 void MainWindow::on_stopRecordButton_clicked()
 {
-    if(recorder&&recorder->isOpen()){
-        recorder->close();
-        QMessageBox::information(this,"提示","AV录制已停止并保存");
+    finishRecording(true);
+}
+
+void MainWindow::finishRecording(bool showSavedDialog)
+{
+    camRecording = false;
+    isRecording = false;
+    if (!recorder || !recorder->isOpen()) return;
+    recorder->close();
+    const QString filename = recordingFilePath;
+    recordingFilePath.clear();
+    if (filename.isEmpty()) return;
+    appendRoomEvent(QString("录制已保存：%1").arg(QDir::toNativeSeparators(filename)));
+    if (!showSavedDialog || shuttingDown) return;
+
+    QMessageBox message(QMessageBox::Information, "录制已保存",
+                        QString("文件位置：\n%1").arg(QDir::toNativeSeparators(filename)),
+                        QMessageBox::NoButton, this);
+    message.setTextFormat(Qt::PlainText);
+    auto *openFolder = message.addButton("打开所在文件夹", QMessageBox::ActionRole);
+    message.addButton(QMessageBox::Close);
+    message.exec();
+    if (message.clickedButton() == openFolder) {
+        const QString directory = QFileInfo(filename).absolutePath();
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(directory)))
+            QMessageBox::warning(this, "打开文件夹失败", QDir::toNativeSeparators(directory));
     }
-    camRecording=false;
-    isRecording=false;
 }
 
 
@@ -2367,6 +2534,8 @@ void MainWindow::setupAdaptiveNetworkControl()
 // 应用网络自适应档位并按需重建推流链路
 void MainWindow::applyAdaptiveProfile(int level, bool restartPipeline)
 {
+    // RTC congestion control belongs to the SDK; do not rebuild an RTMP pipeline.
+    if (rtcEnabled) return;
     static const PublishProfile kProfiles[] = {
         {QStringLiteral("高清"), 1280, 720, 30, 2200000, 1920, 1080},
         {QStringLiteral("均衡"), 960, 540, 24, 1400000, 1600, 900},
@@ -2482,6 +2651,15 @@ void MainWindow::setupMeetingStatsUi()
 // 刷新会中统计文本
 void MainWindow::updateMeetingStatsUi()
 {
+    if (rtcEnabled) {
+        if (meetingStatsLabel) {
+            const QString text = QString("WebRTC | %1 | 信令重连:%2")
+                .arg(isPublishing ? "音视频已发布" : "未发布音视频").arg(totalSignalReconnectCount);
+            meetingStatsLabel->setText(text);
+            meetingStatsLabel->setToolTip(text);
+        }
+        return;
+    }
     struct ProfileView {
         const char *name;
         int w;
@@ -2631,6 +2809,10 @@ void MainWindow::openSignalConnection()
 
     if (signalStateLabel) signalStateLabel->setText("信令: 连接中");
     appendRoomEvent(QString("连接信令服务器: %1").arg(signalUrl));
+    const QHostAddress address(QUrl(signalUrl).host());
+    const bool local = address.isLoopback() || address.isInSubnet(QHostAddress("10.0.0.0"), 8)
+        || address.isInSubnet(QHostAddress("172.16.0.0"), 12) || address.isInSubnet(QHostAddress("192.168.0.0"), 16);
+    signalSocket->setProxy(local ? QNetworkProxy::NoProxy : QNetworkProxy::DefaultProxy);
     signalSocket->open(QUrl(signalUrl));
     updateMeetingHeaderUi();
     updatePrimaryActionTexts();
@@ -2832,6 +3014,95 @@ void MainWindow::setupSignalUi()
     updateAiAssistantUi();
 
 
+    if (!sharedRecorder) {
+        sharedRecorder = new SharedRecorderController(this);
+        QSettings serviceSettings(appConfigPath,QSettings::IniFormat);
+        sharedRecorder->setServiceUrl(QUrl(serviceSettings.value("meeting_service/url","http://127.0.0.1:18081").toString()));
+        connect(sharedRecorder,&SharedRecorderController::sendControl,this,[this](const QJsonObject& request){
+            if (signalSocket && signalConnected && signalAuthed) signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        });
+        connect(sharedRecorder,&SharedRecorderController::message,this,&MainWindow::appendRoomEvent);
+        connect(sharedRecorder,&SharedRecorderController::changed,this,&MainWindow::refreshSelfControlActions);
+    }
+    if (!meetingChat) {
+        meetingChat = new MeetingChatClient(this);
+        if (chatMessageLog && chatMessageLog != roomEventLog) {
+            if (auto* layout = qobject_cast<QVBoxLayout*>(chatMessageLog->parentWidget()->layout())) {
+                auto* historyRow = new QHBoxLayout;
+                chatHistoryStatus = new QLabel(QStringLiteral("入会后自动同步本场记录"),chatMessageLog->parentWidget());
+                chatHistoryStatus->setObjectName("chatHistoryStatus");
+                chatHistoryStatus->setWordWrap(true);
+                chatHistoryStatus->setStyleSheet("color:#aabbd6;");
+                auto* syncButton = new QToolButton(chatMessageLog->parentWidget());
+                syncButton->setObjectName("syncChatHistoryButton");
+                syncButton->setText(QStringLiteral("同步记录"));
+                syncButton->setToolTip(QStringLiteral("补取本场公开聊天，不包含私人 AI 问答"));
+                syncButton->setStyleSheet("QToolButton{background:#344766;color:#f3f7ff;border:1px solid #4e648c;border-radius:5px;padding:5px 9px;} QToolButton:hover{background:#45618a;}");
+                historyRow->addWidget(chatHistoryStatus,1);
+                historyRow->addWidget(syncButton);
+                layout->insertLayout(0,historyRow);
+                connect(syncButton,&QToolButton::clicked,meetingChat,&MeetingChatClient::synchronize);
+            }
+        }
+        connect(meetingChat,&MeetingChatClient::sendRequest,this,[this](const QJsonObject& request){
+            if (signalSocket && signalConnected && signalAuthed)
+                signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        });
+        connect(meetingChat,&MeetingChatClient::sessionChanged,this,[this]{
+            seenChatMsgIds.clear();
+            pendingChatMessages.clear();
+            if (chatMessageLog && chatMessageLog != roomEventLog) chatMessageLog->clear();
+        });
+        connect(meetingChat,&MeetingChatClient::messageReady,this,[this](const QJsonObject& message){
+            const QString stream = message.value("stream").toString();
+            if (stream == selfStream) pendingChatMessages.remove(message.value("msg_id").toString());
+            appendChatMessage(stream,message.value("content").toString(),message.value("ts").toVariant().toLongLong(),stream == selfStream,
+                              meetingChat->session()+"/"+QString::number(message.value("seq").toVariant().toLongLong()));
+        });
+        connect(meetingChat,&MeetingChatClient::statusChanged,this,[this](const QString& status){
+            if (chatHistoryStatus) chatHistoryStatus->setText(status);
+        });
+    }
+    if (!meetingTranscript) {
+        meetingTranscript = new MeetingChatClient(this,QStringLiteral("transcript"));
+        if (auto* tabs = findChild<QTabWidget*>("roomTabWidget")) {
+            auto* page = new QWidget(tabs);
+            page->setObjectName("transcriptTab");
+            auto* layout = new QVBoxLayout(page);
+            transcriptHistoryStatus = new QLabel(QStringLiteral("主持人开启后记录公开音轨；识别结果可能有误"),page);
+            transcriptHistoryStatus->setObjectName("transcriptHistoryStatus");
+            transcriptHistoryStatus->setWordWrap(true);
+            transcriptHistoryStatus->setStyleSheet("color:#b9cbe6;");
+            auto* sync = new QToolButton(page);
+            sync->setObjectName("syncTranscriptButton");
+            sync->setText(QStringLiteral("同步转写"));
+            sync->setStyleSheet("QToolButton{background:#344766;color:#f3f7ff;border:1px solid #4e648c;border-radius:5px;padding:5px 9px;}");
+            auto* row = new QHBoxLayout;
+            row->addWidget(transcriptHistoryStatus,1);
+            row->addWidget(sync);
+            layout->addLayout(row);
+            transcriptLog = new QPlainTextEdit(page);
+            transcriptLog->setObjectName("transcriptLog");
+            transcriptLog->setReadOnly(true);
+            transcriptLog->setMaximumBlockCount(1000);
+            transcriptLog->setPlaceholderText(QStringLiteral("尚无转写。开启前的发言不会补录；本页与聊天、私人 AI 问答分开。"));
+            transcriptLog->setStyleSheet("QPlainTextEdit{background:#101722;color:#e2edff;border:1px solid #344766;border-radius:5px;padding:6px;} QScrollBar:vertical{background:#1f2b40;width:12px;} QScrollBar::handle:vertical{background:#7188ae;min-height:28px;border-radius:4px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}");
+            layout->addWidget(transcriptLog,1);
+            tabs->addTab(page,QStringLiteral("转写"));
+            connect(sync,&QToolButton::clicked,meetingTranscript,&MeetingChatClient::synchronize);
+        }
+        connect(meetingTranscript,&MeetingChatClient::sendRequest,this,[this](const QJsonObject& request){
+            if (signalSocket && signalConnected && signalAuthed) signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+        });
+        connect(meetingTranscript,&MeetingChatClient::sessionChanged,this,[this]{ if (transcriptLog) transcriptLog->clear(); });
+        connect(meetingTranscript,&MeetingChatClient::statusChanged,this,[this](const QString& status){ if (transcriptHistoryStatus) transcriptHistoryStatus->setText(status); });
+        connect(meetingTranscript,&MeetingChatClient::messageReady,this,[this](const QJsonObject& record){
+            if (!transcriptLog) return;
+            const QString stamp = QDateTime::fromMSecsSinceEpoch(record.value("start_ms").toVariant().toLongLong()).toString("HH:mm:ss");
+            const QString kind = record.value("kind").toString() == "gap" ? QStringLiteral("缺口") : QStringLiteral("转写");
+            transcriptLog->appendPlainText(QStringLiteral("[%1] %2 · %3\n%4\n").arg(stamp,record.value("user").toString(),kind,record.value("content").toString()));
+        });
+    }
     connect(roomUserList, &QListWidget::itemDoubleClicked, this, &MainWindow::onRoomUserDoubleClicked, Qt::UniqueConnection);
     connect(roomUserList, &QListWidget::customContextMenuRequested, this, &MainWindow::onRoomListContextMenu, Qt::UniqueConnection);
 }
@@ -2908,6 +3179,21 @@ void MainWindow::setupBottomMenus()//聊天面板入口
     if (moreBtn && !moreBtn->menu()) {
         auto *moreMenu = new QMenu(moreBtn);
 
+        startSharedRecorderAction = moreMenu->addAction(QStringLiteral("开启共享转写"));
+        startSharedRecorderAction->setObjectName("startSharedRecorderAction");
+        stopSharedRecorderAction = moreMenu->addAction(QStringLiteral("停止共享转写"));
+        stopSharedRecorderAction->setObjectName("stopSharedRecorderAction");
+        connect(startSharedRecorderAction,&QAction::triggered,this,[this]{
+            if (!memberStates.contains(selfStream) || !memberStates.value(selfStream).host || !sharedRecorder) return;
+            QMessageBox prompt(QMessageBox::Question,QStringLiteral("开启共享转写"),QStringLiteral("将接收本场成员的公开音轨并进行本地识别，识别文字及可检测缺口会保存到会议数据库；当前参会成员（包括迟到者）可查阅本场记录。\n不保存原始音频，识别可能有误，尚不生成纪要；停止时未提交的片段可能丢失。\n请先告知参会成员，并确保本机会议语音服务已启动。"),QMessageBox::Yes|QMessageBox::No,this);
+            prompt.button(QMessageBox::Yes)->setText(QStringLiteral("确认开启"));
+            prompt.button(QMessageBox::No)->setText(QStringLiteral("取消"));
+            prompt.setDefaultButton(QMessageBox::No);
+            if (prompt.exec() == QMessageBox::Yes) sharedRecorder->start();
+        });
+        connect(stopSharedRecorderAction,&QAction::triggered,this,[this]{ if (sharedRecorder) sharedRecorder->stop(); });
+        moreMenu->addSeparator();
+
         auto *pickShareSourceAction=moreMenu->addAction("选择共享源...");
         connect(pickShareSourceAction,&QAction::triggered,this,&MainWindow::chooseShareSource);
 
@@ -2918,6 +3204,7 @@ void MainWindow::setupBottomMenus()//聊天面板入口
                 return;
             }
             localScreenShareOn=!localScreenShareOn;
+            if (localScreenShareOn) pendingStopShareRequest.clear();
             applyLocalVideoSource();
             sendSignalUpdate();
             appendRoomEvent(localScreenShareOn?"你已开启屏幕共享":"你已停止屏幕共享");
@@ -2979,6 +3266,27 @@ void MainWindow::setupBottomMenus()//聊天面板入口
             setAiDetectionPreviewEnabled(true);
         });
 
+        auto *audioDenoiseMenu = moreMenu->addMenu(QStringLiteral("A4 麦克风降噪"));
+        auto *audioDenoiseGroup = new QActionGroup(audioDenoiseMenu);
+        audioDenoiseGroup->setExclusive(true);
+
+        audioDenoiseOffAction = audioDenoiseMenu->addAction(QStringLiteral("关闭"));
+        audioDenoiseStandardAction = audioDenoiseMenu->addAction(QStringLiteral("标准"));
+        audioDenoiseStrongAction = audioDenoiseMenu->addAction(QStringLiteral("增强"));
+        for (QAction *action : {audioDenoiseOffAction, audioDenoiseStandardAction, audioDenoiseStrongAction}) {
+            action->setCheckable(true);
+            action->setActionGroup(audioDenoiseGroup);
+        }
+        connect(audioDenoiseOffAction, &QAction::triggered, this, [this]() {
+            setAudioDenoiseMode(QStringLiteral("off"));
+        });
+        connect(audioDenoiseStandardAction, &QAction::triggered, this, [this]() {
+            setAudioDenoiseMode(QStringLiteral("standard"));
+        });
+        connect(audioDenoiseStrongAction, &QAction::triggered, this, [this]() {
+            setAudioDenoiseMode(QStringLiteral("strong"));
+        });
+
         auto *whiteboard = moreMenu->addAction("协作白板");
         connect(whiteboard,&QAction::triggered,this,[this](){
             if(roomDock) roomDock->show();
@@ -3028,6 +3336,10 @@ void MainWindow::setupBottomMenus()//聊天面板入口
 // 刷新本端麦克风/摄像头/共享动作文案
 void MainWindow::refreshSelfControlActions()
 {
+    const bool recorderHost = signalConnected && signalAuthed && memberStates.contains(selfStream) && memberStates.value(selfStream).host;
+    if (startSharedRecorderAction) startSharedRecorderAction->setEnabled(recorderHost && sharedRecorderState == "off" && sharedRecorder && !sharedRecorder->pending());
+    if (stopSharedRecorderAction) stopSharedRecorderAction->setEnabled(recorderHost && (sharedRecorderState != "off" || (sharedRecorder && sharedRecorder->pending())));
+    if (rtcEnabled) syncRtcMedia();
     if (selfMicToggleAction) {
         selfMicToggleAction->setText(localAudioOn ? "静音我自己" : "恢复我的麦克风");
     }
@@ -3114,6 +3426,20 @@ void MainWindow::refreshSelfControlActions()
             aiDetectPreviewAction->setText(QStringLiteral("本地预览调试"));
         }
         aiDetectPreviewAction->setToolTip(QStringLiteral("在本地摄像头预览上显示 A3 YOLO 调试框，不进入推流"));
+    }
+    if (audioDenoiseOffAction) {
+        audioDenoiseOffAction->setChecked(!audioDenoiseEnabled || audioDenoiseMode == QStringLiteral("off"));
+        audioDenoiseOffAction->setToolTip(QStringLiteral("关闭本地麦克风降噪"));
+    }
+    if (audioDenoiseStandardAction) {
+        audioDenoiseStandardAction->setChecked(audioDenoiseEnabled && audioDenoiseMode == QStringLiteral("standard"));
+        audioDenoiseStandardAction->setText(QStringLiteral("标准"));
+        audioDenoiseStandardAction->setToolTip(QStringLiteral("基于 RNNoise 的实时降噪，优先保留语音自然度"));
+    }
+    if (audioDenoiseStrongAction) {
+        audioDenoiseStrongAction->setChecked(audioDenoiseEnabled && audioDenoiseMode == QStringLiteral("strong"));
+        audioDenoiseStrongAction->setText(QStringLiteral("增强"));
+        audioDenoiseStrongAction->setToolTip(QStringLiteral("基于 RNNoise 的更强抑噪，对环境声压制更积极"));
     }
     updateMeetingHeaderUi();
     if(whiteboardClearButton){
@@ -3519,7 +3845,17 @@ void MainWindow::refreshRemoteTiles()
             tile.hasFrame = false;
             tile.videoLabel->setPixmap(QPixmap());
         }
-        if (!tile.hasFrame) {
+        if (rtcEnabled && stream != selfStream && (!st.pub || !st.video)) {
+            tile.hasFrame = false;
+            latestRemoteFrames.remove(stream);
+            tile.videoLabel->clear();
+            const QString placeholder = st.pub ? QStringLiteral("摄像头已关闭") : QStringLiteral("未发布音视频");
+            tile.videoLabel->setText(placeholder);
+            if (focusMode && focusedStream == stream && ui && ui->remoteVideolabel) {
+                ui->remoteVideolabel->clear();
+                ui->remoteVideolabel->setText(placeholder);
+            }
+        } else if (!tile.hasFrame) {
             tile.videoLabel->setText(st.pub ? "双击聚焦并拉流" : "未推流");
         } else {
             tile.videoLabel->setText("");
@@ -3792,7 +4128,7 @@ void MainWindow::sendSignalJoin()
     obj["audio"] = localAudioOn;
     obj["video"] = localVideoOn;
     obj["pub"] = isPublishing;
-    obj["share"]=localScreenShareOn;
+    obj["share"]=!shareSourcePending && localScreenShareOn;
 
     signalSocket->sendTextMessage(QJsonDocument(obj).toJson(QJsonDocument::Compact));
     appendRoomEvent(QString("已加入房间 %1，用户 %2").arg(roomId, selfStream));
@@ -3813,6 +4149,7 @@ void MainWindow::sendSignalLeave()
 // 发送成员状态更新 update
 void MainWindow::sendSignalUpdate()
 {
+    if (rtcEnabled) syncRtcMedia();
     if (!signalSocket || !signalConnected) return;
 
     QJsonObject obj;
@@ -3822,7 +4159,10 @@ void MainWindow::sendSignalUpdate()
     obj["audio"] = localAudioOn;
     obj["video"] = localVideoOn;
     obj["pub"] = isPublishing;
-    obj["share"]=localScreenShareOn;
+    if (!shareSourcePending) {
+        obj["share"] = localScreenShareOn;
+        if (!localScreenShareOn && !pendingStopShareRequest.isEmpty()) obj["share_request_id"] = pendingStopShareRequest;
+    }
 
     signalSocket->sendTextMessage(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
@@ -3855,10 +4195,18 @@ void MainWindow::sendSignalChat(const QString &content)
     obj["content"]=content;
 
     const qint64 nowMs=QDateTime::currentMSecsSinceEpoch();
-    obj["msg_id"]=QString("%1_%2_%3").arg(selfStream).arg(nowMs).arg(++chatLocalSeq);
+    obj["msg_id"]=QUuid::createUuid().toString(QUuid::WithoutBraces);
     obj["ts"]=nowMs ;
     obj["ver"]=1;
 
+    const QString messageId = obj.value("msg_id").toString();
+    pendingChatMessages.insert(messageId,content);
+    QTimer::singleShot(10000,this,[this,messageId]{
+        if (!pendingChatMessages.contains(messageId)) return;
+        const QString unsent = pendingChatMessages.take(messageId);
+        if (chatInputEdit && chatInputEdit->toPlainText().isEmpty()) chatInputEdit->setPlainText(unsent);
+        appendRoomEvent(QStringLiteral("聊天消息尚未确认保存，请先同步记录核对，再决定是否重发"));
+    });
     signalSocket->sendTextMessage(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
@@ -3990,12 +4338,21 @@ void MainWindow::showAiAssistantDialog(const QString &prompt, bool autoSubmit)
 {
     if (!aiAssistantDialog) {
         aiAssistantDialog = new AiAssistantDialog(this);
+        connect(aiAssistantDialog,&AiAssistantDialog::requestMeetingAccess,this,[this](const QString& requestId){
+            if (!shuttingDown && signalSocket && signalConnected && signalAuthed && memberStates.contains(selfStream)) {
+                signalSocket->sendTextMessage(QJsonDocument(QJsonObject{{"type","agent_grant"},{"request_id",requestId}}).toJson(QJsonDocument::Compact));
+            } else if (aiAssistantDialog) aiAssistantDialog->receiveMeetingAccess(QJsonObject{{"type","agent_error"},{"request_id",requestId}});
+        });
+        connect(aiAssistantDialog,&AiAssistantDialog::revokeMeetingAccess,this,[this]{
+            if (!shuttingDown && signalSocket && signalConnected && signalAuthed) signalSocket->sendTextMessage(QStringLiteral("{\"type\":\"agent_revoke\"}"));
+        });
     }
     aiAssistantDialog->configureAssistant(aiAssistantEnabled, aiServiceBaseUrl, aiAssistantName, aiTimeoutMs);
     aiAssistantDialog->setSessionContext(activeDeployProfile,
                                          roomId,
                                          loginUser.isEmpty() ? userId : loginUser,
                                          selfStream);
+    aiAssistantDialog->setMeetingContext(signalConnected && signalAuthed && memberStates.contains(selfStream),meetingChat ? meetingChat->session() : QString());
     aiAssistantDialog->openWithPrompt(prompt, autoSubmit);
 }
 
@@ -4031,6 +4388,16 @@ void MainWindow::onSignalConnected()
 // 信令断开后的状态清理与重连调度
 void MainWindow::onSignalDisconnected()
 {
+    if (sharedRecorder) sharedRecorder->setContext(false,QString(),QString(),QString());
+    sharedRecorderState = QStringLiteral("off");
+    if (meetingChat) meetingChat->disconnect();
+    if (meetingTranscript) meetingTranscript->disconnect();
+    if (aiAssistantDialog) aiAssistantDialog->setMeetingContext(false,QString());
+    shareSourcePending = false;
+    shareStateAwaitingEcho = false;
+    pendingSourceRevision = 0;
+    pendingStopShareRequest.clear();
+    if (rtcEnabled) stopRtcSession();
     signalAuthed = false;
     authRegisterTried = false;
     signalConnected = false;
@@ -4055,7 +4422,6 @@ void MainWindow::onSignalDisconnected()
     roomHostStream.clear();
     refreshRoomUserList();
     refreshSelfControlActions();
-    seenChatMsgIds.clear();
     if(chatInputEdit) chatInputEdit->clear();
     seenWhiteboardMsgIds.clear();
     whiteboardMouseDown=false;
@@ -4076,9 +4442,33 @@ void MainWindow::onSignalTextMessage(const QString &msg)
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
     const QJsonObject obj = doc.object();
     const QString type = obj.value("type").toString();
+    if (type == "agent_grant" || type == "agent_error") {
+        if (aiAssistantDialog) aiAssistantDialog->receiveMeetingAccess(obj);
+        return;
+    }
+    if (type.startsWith("recorder_")) {
+        if (sharedRecorder) sharedRecorder->receive(obj);
+        return;
+    }
+
+    if (type == "rtc_token" || type == "rtc_error") {
+        if (rtcEnabled) handleRtcToken(obj);
+        return;
+    }
+    if (type == "join_error") {
+        const QString detail = obj.value("msg").toString("入会失败");
+        appendRoomEvent(detail);
+        showLoginOverlay(true, detail);
+        return;
+    }
+    if (type == "cmd_result" || type == "cmd_error") {
+        appendRoomEvent(obj.value("msg").toString(type == "cmd_error" ? "会议控制失败" : "会议控制已完成"));
+        return;
+    }
 
     if (type == "auth_ok") {
         signalAuthed = true;
+        manualSignalDisconnect = false;
         authRegisterTried = false;
         pendingAuthRegister = false;
         loginUser = obj.value("user").toString(loginUser);
@@ -4107,6 +4497,10 @@ void MainWindow::onSignalTextMessage(const QString &msg)
             hint = "账号不存在，请点击“注册并进入”";
         } else if (code == "bad_password") {
             hint = "密码错误，请检查后重试";
+        } else if (code == "account_in_use") {
+            manualSignalDisconnect = true;
+            resetSignalReconnectState();
+            hint = "该账号已在其他客户端登录。请先退出原客户端，或改用不同账号";
         } else if (code == "exists") {
             hint = "账号已存在，请点击“登录并进入”";
         } else if (code == "bad_args") {
@@ -4128,6 +4522,21 @@ void MainWindow::onSignalTextMessage(const QString &msg)
     }
 
 
+    if (type == "transcript" || type == "transcript_history" || type == "transcript_history_error") {
+        if (meetingTranscript) meetingTranscript->receive(obj);
+        return;
+    }
+    if (type == "chat_history" || type == "chat_history_error") {
+        if (meetingChat) meetingChat->receive(obj);
+        return;
+    }
+    if (type == "chat_error") {
+        const QString messageId = obj.value("msg_id").toString();
+        const QString unsent = pendingChatMessages.take(messageId);
+        if (chatInputEdit && chatInputEdit->toPlainText().isEmpty() && !unsent.isEmpty()) chatInputEdit->setPlainText(unsent);
+        appendRoomEvent(obj.value("msg").toString(QStringLiteral("消息未发送，请稍后重试")));
+        return;
+    }
     if(type=="chat"){
         const QString room=obj.value("room").toString();
         if(!roomId.isEmpty()&&room!=roomId) return;
@@ -4139,6 +4548,11 @@ void MainWindow::onSignalTextMessage(const QString &msg)
 
         if(fromStream.isEmpty()||content.trimmed().isEmpty()) return;
 
+        if (fromStream == selfStream) pendingChatMessages.remove(msgId);
+        if (meetingChat && !obj.value("session_id").toString().isEmpty()) {
+            meetingChat->receive(obj);
+            return;
+        }
         appendChatMessage(fromStream,content,tsMs,fromStream==selfStream,msgId);
         return;
     }
@@ -4239,6 +4653,21 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         }
 
         memberStates = newStates;
+        const QString recorderState = obj.value("recorder_state").toString(QStringLiteral("off"));
+        if (sharedRecorderState != recorderState) {
+            sharedRecorderState = recorderState;
+            appendRoomEvent(recorderState == "off" ? QStringLiteral("共享记录器授权已结束") :
+                            recorderState == "receiving" ? QStringLiteral("共享转写已连接媒体；已保存文字可在“转写”页查看，不代表每段音频均识别成功") :
+                            QStringLiteral("主持人已授权共享音轨记录器，正在准备"));
+            updateMeetingHeaderUi();
+        }
+        if (meetingChat && memberStates.contains(selfStream)) meetingChat->join(room,obj.value("session_id").toString());
+        if (meetingTranscript && memberStates.contains(selfStream)) meetingTranscript->join(room,obj.value("session_id").toString());
+        if (aiAssistantDialog) {
+            aiAssistantDialog->setSessionContext(activeDeployProfile,room,loginUser.isEmpty() ? userId : loginUser,selfStream);
+            aiAssistantDialog->setMeetingContext(memberStates.contains(selfStream),obj.value("session_id").toString());
+        }
+        if (sharedRecorder) sharedRecorder->setContext(memberStates.contains(selfStream),room,obj.value("session_id").toString(),signalUrl);
         refreshRoomUserList();
 
         if (memberStates.contains(selfStream)) {
@@ -4255,7 +4684,11 @@ void MainWindow::onSignalTextMessage(const QString &msg)
                 appendRoomEvent(localVideoOn ? "摄像头已开启" : "主持人已关闭你的摄像头");
             }
             const bool oldShare=localScreenShareOn;
-            localScreenShareOn=selfState.share;
+            if (!shareSourcePending && !shareStateAwaitingEcho) localScreenShareOn=selfState.share;
+            if (!shareSourcePending && shareStateAwaitingEcho && selfState.share == localScreenShareOn) {
+                shareStateAwaitingEcho = false;
+                pendingStopShareRequest.clear();
+            }
             if(oldShare!=localScreenShareOn){
                 appendRoomEvent(localScreenShareOn?"屏幕共享已开启":"屏幕共享已停止");
                 applyLocalVideoSource();
@@ -4275,6 +4708,11 @@ void MainWindow::onSignalTextMessage(const QString &msg)
             }
         }
 
+        if (rtcEnabled && memberStates.contains(selfStream)) {
+            syncRtcMedia();
+            requestRtcToken();
+        }
+        refreshSelfControlActions();
         // 不在 members 刷新里主动 stopCurrentPull()，避免状态瞬时抖动触发误停拉流。
         // 拉流切换仅由用户双击、断开信令、结束会议这三条路径控制。
         return;
@@ -4301,12 +4739,14 @@ void MainWindow::onSignalTextMessage(const QString &msg)
             localAudioOn = true;
             appendRoomEvent("主持人已恢复你的麦克风");
             refreshSelfControlActions();
+            sendSignalUpdate();
             return;
         }
         if (action == "unmute_video" || action == "restore_video" || action == "video_on") {
             localVideoOn = true;
             appendRoomEvent("主持人已开启你的摄像头");
             refreshSelfControlActions();
+            sendSignalUpdate();
             return;
         }
         if (action == "set_host") {
@@ -4327,9 +4767,11 @@ void MainWindow::onSignalTextMessage(const QString &msg)
             return;
         }
         if(action=="stop_share"){
+            pendingStopShareRequest = obj.value("request_id").toString();
             localScreenShareOn=false;
             applyLocalVideoSource();
-            appendRoomEvent("主持人已停止你的屏幕共享");
+            if (!videoWorker || !videoThread || !videoThread->isRunning()) shareSourcePending = false;
+            appendRoomEvent("收到停止共享请求，正在确认采集源切换");
             sendSignalUpdate();
             refreshSelfControlActions();
             return;
@@ -4533,6 +4975,10 @@ void MainWindow::onAskAiClicked()
 void MainWindow::onSendChatClicked()
 {
     if(!chatInputEdit) return;
+    if (pendingChatMessages.size() >= 32) {
+        appendRoomEvent(QStringLiteral("待确认消息较多，请稍候再发送"));
+        return;
+    }
 
     QString content=chatInputEdit->toPlainText().trimmed();
     if(content.isEmpty()) return;
@@ -4590,6 +5036,7 @@ void MainWindow::applyFocusAudioRouting()
 // 确保目标流拉流会话存在并启动
 void MainWindow::ensurePullSession(const QString &stream)
 {
+    if (rtcEnabled) return; // One RTC room subscribes to remote tracks automatically.
     if (stream.isEmpty()) return;
     if (pullSessions.contains(stream)) return;
 
@@ -4740,6 +5187,7 @@ void MainWindow::stopAllPullSessions(bool waitForQuit)
 // 按宫格需要增减拉流会话并应用音频路由
 void MainWindow::syncGridPullers()
 {
+    if (rtcEnabled) return;
     if (!signalConnected || meetingStopped) {
         stopAllPullSessions(false);
         return;

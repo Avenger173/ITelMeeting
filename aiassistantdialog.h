@@ -5,6 +5,9 @@
 #include <QNetworkAccessManager>
 #include <QStringList>
 #include <QVector>
+#include <QPointer>
+#include <QNetworkReply>
+#include <QJsonObject>
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -29,6 +32,12 @@ public:
                            const QString &userId,
                            const QString &streamId);
     void openWithPrompt(const QString &prompt = QString(), bool autoSubmit = false);
+    void setMeetingContext(bool connected, const QString& sessionId);
+    void receiveMeetingAccess(const QJsonObject& response);
+
+signals:
+    void requestMeetingAccess(const QString& requestId);
+    void revokeMeetingAccess();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -55,6 +64,8 @@ private:
     void rememberTurn(const QString &role, const QString &content);
     void updateUiState();
     bool submitPrompt(const QString &prompt);
+    bool postPrompt(const QString& prompt, const QString& token = QString());
+    void cancelCurrent();
 
 private:
     Ui::AiAssistantDialog *ui = nullptr;
@@ -74,6 +85,12 @@ private:
     QStringList transcriptLines;
     int pendingTranscriptIndex = -1;
     QString pendingSpeaker;
+    QPointer<QNetworkReply> activeReply;
+    QString meetingSessionId;
+    QString accessRequestId;
+    QString queuedPrompt;
+    QString threadId;
+    bool meetingConnected = false;
 };
 
 #endif // AIASSISTANTDIALOG_H
