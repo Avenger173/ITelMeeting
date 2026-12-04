@@ -23,6 +23,7 @@ type Config struct {
 	DBUser     string
 	DBPassword string
 	RTC        RTCConfig
+	AI         AIConfig
 }
 
 func ResolvePath() string {
@@ -76,6 +77,10 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("first GO version only supports QMYSQL,got %s", cfg.DBDriver)
 	}
 	cfg.RTC, err = loadRTCConfig(cfgFile)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.AI, err = loadAIConfig(cfgFile)
 	if err != nil {
 		return Config{}, err
 	}

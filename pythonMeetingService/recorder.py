@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import sys
@@ -13,6 +14,7 @@ from websockets.asyncio.client import connect
 
 from settings import load_settings
 from speech import SpeechEngine, SpeechError
+from vad import VadSegmenter
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class SharedRecorder:
         self.control = None
         self.records = asyncio.Queue(maxsize=16)
         self.pending_ack = None
+        self.vad_executor = None
         self.room.on('track_published', lambda publication, participant: self.subscribe(publication, participant))
         self.room.on('track_subscribed', self.on_track)
         self.room.on('track_unsubscribed', self.on_unsubscribed)
@@ -184,27 +187,76 @@ class SharedRecorder:
                     self.pending_ack[1].cancel()
                 self.pending_ack = None
 
+    async def vad_call(self, operation, *arguments):
+        if self.vad_executor is None:
+            self.vad_executor = ThreadPoolExecutor(max_workers=1,thread_name_prefix='meeting-vad')
+        future = asyncio.get_running_loop().run_in_executor(self.vad_executor,operation,*arguments)
+        try:
+            return await asyncio.shield(future)
+        except SpeechError:
+            raise
+        except Exception:
+            raise SpeechError('vad_failed') from None
+
+    async def close_vad(self):
+        if self.vad_executor is not None:
+            await asyncio.to_thread(self.vad_executor.shutdown,wait=True,cancel_futures=True)
+            self.vad_executor = None
+
     async def capture(self, track, track_id, member):
         audio = rtc.AudioStream(track,capacity=50,sample_rate=16000,num_channels=1,frame_size_ms=20)
-        seconds = min(5,self.engine.settings.max_audio_seconds) if self.engine else 5
-        segmenter = Segmenter(member['user'],member['stream'],member['generation'],track_id,int(time.time()*1000),seconds)
+        settings = getattr(self.engine,'settings',None)
+        vad_enabled = settings is not None and settings.vad_enabled
+        origin = int(time.time()*1000)
+        segmenter = None
+        def enqueue_vad(portions):
+            for offset, pcm in portions:
+                self.enqueue(Segment(member['user'],member['stream'],member['generation'],track_id,origin+offset*1000//16000,pcm))
+        async def create_segmenter():
+            if vad_enabled:
+                return await self.vad_call(VadSegmenter,settings)
+            seconds = min(5,settings.max_audio_seconds) if settings else 5
+            return Segmenter(member['user'],member['stream'],member['generation'],track_id,origin,seconds)
         previous = time.monotonic()
         try:
+            segmenter = await create_segmenter()
+            previous = time.monotonic()
             async for event in audio:
                 now = time.monotonic()
                 if now-previous > 0.5:
+                    if vad_enabled:
+                        enqueue_vad(await self.vad_call(segmenter.finish))
+                    else:
+                        self.enqueue(segmenter.finish())
+                    origin = int(time.time()*1000)
+                    segmenter = await create_segmenter()
                     emit('recorder_gap',run_id=self.grant['run_id'],stream=member['stream'],reason='receive_stall')
-                    self.archive(Segment(member['user'],member['stream'],member['generation'],track_id,int(time.time()*1000),b''),'gap',reason='receive_stall')
+                    self.archive(Segment(member['user'],member['stream'],member['generation'],track_id,origin,b''),'gap',reason='receive_stall')
                 previous = now
-                for segment in segmenter.push(bytes(event.frame.data)):
-                    self.enqueue(segment)
+                if vad_enabled:
+                    enqueue_vad(await self.vad_call(segmenter.push,bytes(event.frame.data)))
+                else:
+                    for segment in segmenter.push(bytes(event.frame.data)):
+                        self.enqueue(segment)
         except asyncio.CancelledError:
             pass
+        except SpeechError:
+            emit('recorder_error',code='vad_failed',run_id=self.grant['run_id'])
+            self.archive(Segment(member['user'],member['stream'],member['generation'],track_id,int(time.time()*1000),b''),'gap',reason='asr_failed')
+            self.stopped.set()
         except Exception as error:
             emit('recorder_gap',run_id=self.grant['run_id'],stream=member['stream'],reason=type(error).__name__)
             self.archive(Segment(member['user'],member['stream'],member['generation'],track_id,int(time.time()*1000),b''),'gap',reason='capture_failed')
         finally:
-            self.enqueue(segmenter.finish())
+            if segmenter is not None:
+                if vad_enabled and self.current(Segment(member['user'],member['stream'],member['generation'],track_id,origin,b'')):
+                    try:
+                        enqueue_vad(await self.vad_call(segmenter.finish))
+                    except Exception:
+                        emit('recorder_error',code='vad_failed',run_id=self.grant['run_id'])
+                        self.stopped.set()
+                elif not vad_enabled:
+                    self.enqueue(segmenter.finish())
             await audio.aclose()
             entry = self.tasks.get(track_id)
             if entry and entry[2] is asyncio.current_task():
@@ -297,6 +349,7 @@ class SharedRecorder:
             if writer:
                 writer.cancel()
             await asyncio.gather(*tasks,*([listener] if listener else []),*([processor] if processor else []),*([heartbeat] if heartbeat else []),*([writer] if writer else []),return_exceptions=True)
+            await self.close_vad()
             await self.room.disconnect()
             emit('recorder_stopped',run_id=self.grant['run_id'])
 

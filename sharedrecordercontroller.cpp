@@ -65,8 +65,9 @@ void SharedRecorderController::receive(const QJsonObject& payload)
 {
     const QString kind = payload.value("type").toString();
     if (kind == "recorder_error" || kind == "recorder_result") {
+        if (payload.value("managed").toBool() && payload.value("state").toString() == "starting" && (requestId.isEmpty() || payload.value("request_id").toString() != requestId || payload.value("room").toString() != roomId || payload.value("session_id").toString() != sessionId)) return;
         if (payload.value("request_id").toString() == requestId) requestId.clear();
-        emit message(kind == "recorder_error" ? QStringLiteral("共享转写操作未完成，请检查主持权限与服务状态（%1）").arg(payload.value("code").toString()) : QStringLiteral("共享转写停止授权已提交"));
+        emit message(kind == "recorder_error" ? QStringLiteral("共享转写操作未完成，请检查主持权限与服务器状态（%1）").arg(payload.value("code").toString()) : (payload.value("managed").toBool() && payload.value("state").toString() == "starting" ? QStringLiteral("服务器已接管共享转写，正在连接媒体；无需本机启动语音服务") : QStringLiteral("共享转写停止授权已提交")));
         emit changed();
         return;
     }

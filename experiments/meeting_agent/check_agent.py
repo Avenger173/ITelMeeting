@@ -33,7 +33,7 @@ async def run():
             tools = [message for message in payload['messages'] if message['role']=='tool']
             if tools:
                 assert json.loads(tools[-1]['content'])['records'][0]['id']=='C1'
-                reply = dict(content='记录提到明天汇报进度，负责人待确认 [C1]。')
+                reply = dict(content=json.dumps(dict(answer='记录提到明天汇报进度，负责人待确认 [C1]。',evidence_status='supported'),ensure_ascii=False))
             else:
                 reply = dict(content=None,tool_calls=[dict(id='read-1',type='function',function=dict(name='read_meeting_records',arguments='{"source":"chat"}'))])
             return httpx.Response(200,json=dict(choices=[dict(message=reply)]))

@@ -86,7 +86,16 @@ func (s *Store) InitSchema() error {
 	if err := s.initMeetingChatSchema(); err != nil {
 		return err
 	}
-	return s.initTranscriptSchema()
+	if err := s.initTranscriptSchema(); err != nil {
+		return err
+	}
+	if err := s.initPrivateAssistantSchema(); err != nil {
+		return err
+	}
+	if err := s.initSummarySchema(); err != nil {
+		return err
+	}
+	return s.initMinutesSchema()
 }
 
 // Existing databases may predate the username constraint. Keep valid unique

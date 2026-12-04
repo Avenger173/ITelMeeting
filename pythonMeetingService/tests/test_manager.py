@@ -102,6 +102,16 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ManagerHttpTest(unittest.TestCase):
+    def test_internal_endpoints_require_service_key_when_configured(self):
+        with patch.dict('os.environ', {'SMARTMEET_INTERNAL_KEY':'unit-internal-key'*4}):
+            application = create_app(model_settings(self))
+        with TestClient(application) as client:
+            self.assertEqual(client.get('/healthz').status_code,200)
+            denied = client.post('/recorders',json={})
+            self.assertEqual(denied.status_code,403)
+            self.assertNotIn('unit-internal-key',denied.text)
+            accepted = client.post('/recorders',json={},headers={'X-SmartMeet-Internal-Key':'unit-internal-key'*4})
+            self.assertEqual(accepted.status_code,422)
     def test_validation_does_not_echo_bearer(self):
         with TestClient(create_app(model_settings(self))) as client:
             response = client.post('/recorders',json=grant(run_id='invalid',token='never-echo-this-bearer'))

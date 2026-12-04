@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,26 @@ func agentCall(hub *Hub, token, path, body string) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
 	hub.ServeAgent(response, request)
 	return response
+}
+
+func TestQueuedAgentGrantRejectsChangedMembership(test *testing.T) {
+	hub, connect := chatFixture(test)
+	alice := connect("alice")
+	chatJoin(test, alice, "alice", "first")
+	hub.mu.RLock()
+	client := hub.findClientByRoomStreamLocked("first", "first_alice")
+	meeting, generation := client.meeting, client.info.RTCSession
+	hub.mu.RUnlock()
+	chatJoin(test, alice, "alice", "second")
+	if _, code := hub.issueAgentGrantFor(client, meeting, generation); code != "meeting_access_expired" {
+		test.Fatal("queued request was authorized for another meeting")
+	}
+	hub.mu.RLock()
+	meeting = client.meeting
+	hub.mu.RUnlock()
+	if _, code := hub.issueAgentGrantFor(client, meeting, "stale-generation"); code != "meeting_access_expired" {
+		test.Fatal("queued request retained a previous join generation")
+	}
 }
 
 func TestAgentReadScopeAndRevocation(test *testing.T) {
@@ -99,5 +120,49 @@ func TestAgentGrantIsPrivateAndReplacementInvalidatesPrior(test *testing.T) {
 	second := chatRead(test, alice, "agent_grant")
 	if agentCall(hub, first["token"].(string), "/agent/session", "").Code != 401 || agentCall(hub, second["token"].(string), "/agent/session", "").Code != 200 {
 		test.Fatal("replacement grant failed")
+	}
+}
+
+func TestSilentLateMemberCanReadEarlierRecordsWithFrozenSnapshot(test *testing.T) {
+	hub, connect := chatFixture(test)
+	alice := connect("alice")
+	chatJoin(test, alice, "alice", "room")
+	for index := 1; index <= 25; index++ {
+		chatSend(test, alice, chatMessage{Type: "chat", Room: "room", Content: "early meeting fact", MsgID: "fact-" + strconv.Itoa(index)})
+		chatRead(test, alice, "chat")
+	}
+	bob := connect("bob")
+	chatJoin(test, bob, "bob", "room")
+	hub.mu.RLock()
+	client := hub.findClientByRoomStreamLocked("room", "room_bob")
+	hub.mu.RUnlock()
+	grant, code := hub.issueAgentGrant(client)
+	if code != "" {
+		test.Fatal(code)
+	}
+	token := grant["token"].(string)
+	var tail map[string]any
+	response := agentCall(hub, token, "/agent/records", `{"source":"chat","position":"recent","after_seq":0,"limit":20}`)
+	if json.Unmarshal(response.Body.Bytes(), &tail) != nil || response.Code != 200 || tail["has_more"] != false || tail["has_earlier"] != true || tail["through_seq"] != float64(25) {
+		test.Fatal(response.Body.String())
+	}
+	chatSend(test, alice, chatMessage{Type: "chat", Room: "room", Content: "arrived after snapshot", MsgID: "fact-26"})
+	chatRead(test, alice, "chat")
+	response = agentCall(hub, token, "/agent/records", `{"source":"chat","position":"after","after_seq":0,"limit":20,"through_seq":25}`)
+	var earlier struct {
+		Through int64            `json:"through_seq"`
+		Records []map[string]any `json:"records"`
+	}
+	if json.Unmarshal(response.Body.Bytes(), &earlier) != nil || response.Code != 200 || earlier.Through != 25 || len(earlier.Records) != 20 || earlier.Records[0]["id"] != "C1" || earlier.Records[0]["user"] != "alice" {
+		test.Fatal(response.Body.String())
+	}
+	for _, body := range []string{
+		`{"source":"chat","position":"after","after_seq":0,"limit":20,"through_seq":99}`,
+		`{"source":"chat","position":"after","after_seq":26,"limit":20,"through_seq":25}`,
+		`{"source":"chat","position":"recent","after_seq":0,"limit":20,"through_seq":-1}`,
+	} {
+		if agentCall(hub, token, "/agent/records", body).Code != 400 {
+			test.Fatal("invalid snapshot accepted")
+		}
 	}
 }

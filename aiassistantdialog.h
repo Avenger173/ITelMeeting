@@ -8,6 +8,13 @@
 #include <QPointer>
 #include <QNetworkReply>
 #include <QJsonObject>
+#include <QHash>
+#include "privateassistantclient.h"
+
+class QCheckBox;
+class QLabel;
+class QPushButton;
+class MeetingSummaryDialog;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -32,12 +39,19 @@ public:
                            const QString &userId,
                            const QString &streamId);
     void openWithPrompt(const QString &prompt = QString(), bool autoSubmit = false);
-    void setMeetingContext(bool connected, const QString& sessionId);
+    void setMeetingContext(bool connected, const QString& sessionId, bool canSummarize = false);
+    void receiveSummaryMessage(const QJsonObject& response);
     void receiveMeetingAccess(const QJsonObject& response);
+    void receivePrivateMessage(const QJsonObject& response);
+    void setServerManaged(bool enabled);
+    void receiveServerAnswer(const QJsonObject& response);
 
 signals:
     void requestMeetingAccess(const QString& requestId);
     void revokeMeetingAccess();
+    void sendPrivateRequest(const QJsonObject& request);
+    void requestServerAnswer(const QJsonObject& request);
+    void requestSharedDocument(const QJsonObject& request);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -53,19 +67,22 @@ private:
     };
 
     void appendTranscript(const QString &speaker, const QString &content);
-    QString makeTranscriptLine(const QString &speaker, const QString &content) const;
+    QString makeTranscriptLine(const QString &speaker, const QString &content, bool markdown = false) const;
     void refreshTranscriptView();
     void setPendingTranscript(const QString &speaker, const QString &content);
-    void resolvePendingTranscript(const QString &speaker, const QString &content);
+    void resolvePendingTranscript(const QString &speaker, const QString &content, bool markdown = false, const QString& detailId = QString());
     QString buildAssistantUrl() const;
     QString normalizedUrlBase(QString value) const;
-    QString currentAssistantMode() const;
     QString currentPendingSpeaker() const;
     void rememberTurn(const QString &role, const QString &content);
     void updateUiState();
     bool submitPrompt(const QString &prompt);
-    bool postPrompt(const QString& prompt, const QString& token = QString());
+    bool postPrompt(const QString& prompt, const QString& token);
     void cancelCurrent();
+    void displayAnswer(const QJsonObject& response, const QString& prompt);
+    QString renderAnswerDetails(const QString& identity) const;
+    void openStageSummary();
+    void generateStageSummary();
 
 private:
     Ui::AiAssistantDialog *ui = nullptr;
@@ -83,6 +100,15 @@ private:
     QString streamId;
     QVector<ConversationTurn> historyTurns;
     QStringList transcriptLines;
+    struct AnswerDetails {
+        QString status;
+        QString coverage;
+        QString sources;
+        QString tools;
+        bool showSources = false;
+        bool showTools = false;
+    };
+    QHash<QString,AnswerDetails> answerDetails;
     int pendingTranscriptIndex = -1;
     QString pendingSpeaker;
     QPointer<QNetworkReply> activeReply;
@@ -91,6 +117,17 @@ private:
     QString queuedPrompt;
     QString threadId;
     bool meetingConnected = false;
+    bool serverManaged = false;
+    QString serverRequestId;
+    bool canSummarize = false;
+    bool pendingSummary = false;
+    MeetingSummaryDialog* summaryDialog = nullptr;
+    PrivateAssistantClient* privateHistory = nullptr;
+    QCheckBox* savePrivateHistory = nullptr;
+    QLabel* privateHistoryStatus = nullptr;
+    QPushButton* restorePrivateButton = nullptr;
+    QPushButton* earlierPrivateButton = nullptr;
+    QPushButton* retryPrivateButton = nullptr;
 };
 
 #endif // AIASSISTANTDIALOG_H

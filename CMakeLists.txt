@@ -56,6 +56,14 @@ set(PROJECT_SOURCES
         mainwindow.ui
         aiassistantdialog.cpp
         aiassistantdialog.h
+        meetingsummarydialog.cpp
+        meetingsummarydialog.h
+        meetingminutesdialog.cpp
+        meetingminutesdialog.h
+        privateassistantclient.cpp
+        privateassistantclient.h
+        localvisionservice.cpp
+        localvisionservice.h
         aiassistantdialog.ui
         audiodenoiser.cpp
         audiodenoiser.h

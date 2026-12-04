@@ -210,7 +210,7 @@ MainWindow::MainWindow(QWidget *parent)
         ? QString("部署配置已加载：%1 | 信令=%2 | 媒体=WebRTC").arg(activeDeployProfile, signalUrl)
         : QString("部署配置已加载：%1 | 信令=%2 | RTMP=%3").arg(activeDeployProfile, signalUrl, rtmpPublishBaseUrl));
     if (aiAssistantEnabled && !aiServiceBaseUrl.isEmpty()) {
-        appendRoomEvent(QString("AI 助手已启用：%1").arg(aiServiceBaseUrl));
+        appendRoomEvent(aiServerManaged ? QStringLiteral("AI 助手已启用：服务器托管") : QString("AI 助手已启用：%1").arg(aiServiceBaseUrl));
     } else {
         appendRoomEvent("AI 助手未启用");
     }
@@ -258,6 +258,11 @@ MainWindow::~MainWindow()
     shuttingDown = true;    //标志位
 
     on_stopMeetingButton_clicked();
+    if (localVision) {
+        disconnect(localVision,nullptr,this,nullptr);
+        delete localVision;
+        localVision = nullptr;
+    }
     if(signalSocket){
         disconnect(signalSocket, nullptr, this, nullptr);
         signalSocket->close();
@@ -335,6 +340,8 @@ void MainWindow::loadAppConfig()
                                               settings.value("network/rtmp_play_base", rtmpPlayBaseUrl)).toString().trimmed();
     const QString loadedAiUrl = settings.value(profilePrefix + "ai_service_url",
                                                settings.value("ai/service_url", aiServiceBaseUrl)).toString().trimmed();
+    aiServerManaged = settings.value("ai/assistant_transport","server").toString() != "local";
+    visionAutoStart = settings.value("ai/vision_auto_start",true).toBool();
     const bool loadedAiEnabled = settings.value(profilePrefix + "ai_enabled",
                                                 settings.value("ai/enabled", aiAssistantEnabled)).toBool();
     const int loadedAiTimeout = settings.value(profilePrefix + "ai_timeout_ms",
@@ -1295,6 +1302,19 @@ void MainWindow::applyAudioDenoiseToWorker()
     audioWorker->setDenoiseConfig(audioDenoiseEnabled, audioDenoiseMode);
 }
 
+void MainWindow::ensureLocalVisionService()
+{
+    if (!visionAutoStart) return;
+    if (!localVision) {
+        localVision = new LocalVisionService(this);
+        connect(localVision,&LocalVisionService::message,this,&MainWindow::appendRoomEvent);
+    }
+    QSettings settings(AppPaths::configFile(),QSettings::IniFormat);
+    const QString logs = settings.value("ai/vision_log_directory","D:/SmartMeetData/Logs/Vision").toString();
+    const QUrl address = localVision->start(logs);
+    if (address.isValid() && !address.isEmpty()) aiServiceBaseUrl = address.toString();
+}
+
 void MainWindow::applyAiVirtualBackgroundToWorker()
 {
     if (!videoWorker) return;
@@ -1316,6 +1336,7 @@ void MainWindow::applyAiVirtualBackgroundToWorker()
         videoWorker->clearVirtualBackgroundMask();
     }
 
+    if (effectEnabled) ensureLocalVisionService();
     if (aiSegmentationClient) {
         aiSegmentationClient->configure(effectEnabled && !aiServiceBaseUrl.isEmpty(),
                                         aiServiceBaseUrl,
@@ -1342,6 +1363,7 @@ void MainWindow::updateAiDetectionClientConfig()
                                    && !localScreenShareOn
                                    && !isAiVirtualBackgroundEffectActive()
                                    && !aiServiceBaseUrl.isEmpty();
+        if (effectEnabled) ensureLocalVisionService();
         aiDetectionClient->configure(effectEnabled, aiServiceBaseUrl, aiDetectionTimeoutMs);
     }
 
@@ -4329,7 +4351,7 @@ void MainWindow::updateAiAssistantUi()
     askAiButton->setText(aiAssistantName);
     askAiButton->setEnabled(aiAssistantEnabled);
     const QString tooltip = aiAssistantEnabled
-                                ? QStringLiteral("打开本地 AI 助手窗口，不广播到房间")
+                                ? QStringLiteral("打开会议助手，回顾讨论或分析问题；个人问答不广播")
                                 : QStringLiteral("AI 助手未启用，请检查 smartmeet.ini 的 [ai] 配置");
     askAiButton->setToolTip(tooltip);
 }
@@ -4346,13 +4368,42 @@ void MainWindow::showAiAssistantDialog(const QString &prompt, bool autoSubmit)
         connect(aiAssistantDialog,&AiAssistantDialog::revokeMeetingAccess,this,[this]{
             if (!shuttingDown && signalSocket && signalConnected && signalAuthed) signalSocket->sendTextMessage(QStringLiteral("{\"type\":\"agent_revoke\"}"));
         });
+        connect(aiAssistantDialog,&AiAssistantDialog::requestServerAnswer,this,[this](const QJsonObject& request){
+            if (!shuttingDown && signalSocket && signalConnected && signalAuthed && memberStates.contains(selfStream)) signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+            else if (aiAssistantDialog) {
+                QJsonObject failure = request;
+                failure["type"] = "ai_error";
+                failure["code"] = "not_joined";
+                aiAssistantDialog->receiveServerAnswer(failure);
+            }
+        });
+        connect(aiAssistantDialog,&AiAssistantDialog::sendPrivateRequest,this,[this](const QJsonObject& request){
+            if (!shuttingDown && signalSocket && signalConnected && signalAuthed && memberStates.contains(selfStream)) {
+                signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+            } else if (aiAssistantDialog) {
+                QJsonObject failure = request;
+                failure["type"] = request.value("type").toString() == "assistant_private_save" ? "assistant_private_save_error" : "assistant_private_history_error";
+                failure["code"] = "not_joined";
+                aiAssistantDialog->receivePrivateMessage(failure);
+            }
+        });
+        connect(aiAssistantDialog,&AiAssistantDialog::requestSharedDocument,this,[this](const QJsonObject& request){
+            if (!shuttingDown && signalSocket && signalConnected && signalAuthed && memberStates.contains(selfStream)) signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+            else if (aiAssistantDialog) {
+                QJsonObject failure = request;
+                failure["type"] = request.value("type").toString().startsWith("meeting_minutes") ? "meeting_minutes_error" : "meeting_summary_error";
+                failure["code"] = "not_joined";
+                aiAssistantDialog->receiveSummaryMessage(failure);
+            }
+        });
     }
     aiAssistantDialog->configureAssistant(aiAssistantEnabled, aiServiceBaseUrl, aiAssistantName, aiTimeoutMs);
+    aiAssistantDialog->setServerManaged(aiServerManaged);
     aiAssistantDialog->setSessionContext(activeDeployProfile,
                                          roomId,
                                          loginUser.isEmpty() ? userId : loginUser,
                                          selfStream);
-    aiAssistantDialog->setMeetingContext(signalConnected && signalAuthed && memberStates.contains(selfStream),meetingChat ? meetingChat->session() : QString());
+    aiAssistantDialog->setMeetingContext(signalConnected && signalAuthed && memberStates.contains(selfStream),meetingChat ? meetingChat->session() : QString(),memberStates.value(selfStream).host || memberStates.value(selfStream).cohost);
     aiAssistantDialog->openWithPrompt(prompt, autoSubmit);
 }
 
@@ -4442,8 +4493,20 @@ void MainWindow::onSignalTextMessage(const QString &msg)
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
     const QJsonObject obj = doc.object();
     const QString type = obj.value("type").toString();
+    if (type == "ai_answer" || type == "ai_error" || type == "ai_summary") {
+        if (aiAssistantDialog) aiAssistantDialog->receiveServerAnswer(obj);
+        return;
+    }
     if (type == "agent_grant" || type == "agent_error") {
         if (aiAssistantDialog) aiAssistantDialog->receiveMeetingAccess(obj);
+        return;
+    }
+    if (type.startsWith("assistant_private_")) {
+        if (aiAssistantDialog) aiAssistantDialog->receivePrivateMessage(obj);
+        return;
+    }
+    if (type.startsWith("meeting_summary_") || type.startsWith("meeting_minutes")) {
+        if (aiAssistantDialog) aiAssistantDialog->receiveSummaryMessage(obj);
         return;
     }
     if (type.startsWith("recorder_")) {
@@ -4665,7 +4728,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         if (meetingTranscript && memberStates.contains(selfStream)) meetingTranscript->join(room,obj.value("session_id").toString());
         if (aiAssistantDialog) {
             aiAssistantDialog->setSessionContext(activeDeployProfile,room,loginUser.isEmpty() ? userId : loginUser,selfStream);
-            aiAssistantDialog->setMeetingContext(memberStates.contains(selfStream),obj.value("session_id").toString());
+            aiAssistantDialog->setMeetingContext(memberStates.contains(selfStream),obj.value("session_id").toString(),memberStates.value(selfStream).host || memberStates.value(selfStream).cohost);
         }
         if (sharedRecorder) sharedRecorder->setContext(memberStates.contains(selfStream),room,obj.value("session_id").toString(),signalUrl);
         refreshRoomUserList();

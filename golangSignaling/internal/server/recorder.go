@@ -12,12 +12,13 @@ import (
 )
 
 type recorderRun struct {
-	id       string
-	meeting  *meetingSession
-	worker   *Client
-	state    string
-	timer    *time.Timer
-	requests map[uint64]context.CancelFunc
+	startCancel context.CancelFunc
+	id          string
+	meeting     *meetingSession
+	worker      *Client
+	state       string
+	timer       *time.Timer
+	requests    map[uint64]context.CancelFunc
 }
 
 type recorderControl struct {
@@ -50,6 +51,9 @@ func (h *Hub) stopRecorderLocked(room string) {
 		return
 	}
 	delete(h.recorders, room)
+	if run.startCancel != nil {
+		run.startCancel()
+	}
 	if run.timer != nil {
 		run.timer.Stop()
 	}
@@ -134,9 +138,56 @@ func (h *Hub) handleRecorderControl(client *Client, request recorderControl) {
 		_ = client.sendJSON(map[string]any{"type": "recorder_error", "code": code, "request_id": request.RequestID, "msg": "记录器操作未完成，请检查主持权限与媒体准入状态"})
 		return
 	}
+	if h.ai.Enabled && request.Action == "prepare" {
+		h.startManagedRecorder(client, request.RequestID, response)
+		h.broadcastMembers(response["room"].(string))
+		return
+	}
 	response["request_id"] = request.RequestID
 	_ = client.sendJSON(response)
 	h.broadcastMembers(response["room"].(string))
+}
+
+func (hub *Hub) startManagedRecorder(client *Client, requestID string, grant map[string]any) {
+	room, runID := grant["room"].(string), grant["run_id"].(string)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	hub.mu.Lock()
+	run := hub.recorders[room]
+	if run == nil || run.id != runID {
+		hub.mu.Unlock()
+		cancel()
+		return
+	}
+	run.startCancel = cancel
+	hub.mu.Unlock()
+	payload := map[string]any{"signal_url": hub.ai.WorkerSignalURL}
+	for _, field := range []string{"run_id", "session_id", "room", "url", "token"} {
+		payload[field] = grant[field]
+	}
+	go func() {
+		defer cancel()
+		data, status, err := hub.internalPost(ctx, hub.ai.MeetingURL+"/recorders", payload)
+		var result struct {
+			RunID string `json:"run_id"`
+			State string `json:"state"`
+		}
+		accepted := err == nil && status == http.StatusAccepted && json.Unmarshal(data, &result) == nil && result.RunID == runID && (result.State == "starting" || result.State == "running")
+		hub.mu.Lock()
+		if hub.recorders[room] != run {
+			hub.mu.Unlock()
+			return
+		}
+		if !accepted {
+			hub.stopRecorderLocked(room)
+		}
+		hub.mu.Unlock()
+		if accepted {
+			_ = client.sendJSON(map[string]any{"type": "recorder_result", "state": "starting", "managed": true, "run_id": runID, "room": room, "session_id": run.meeting.ID, "request_id": requestID})
+		} else {
+			_ = client.sendJSON(map[string]any{"type": "recorder_error", "code": "server_recorder_unavailable", "request_id": requestID})
+		}
+		hub.broadcastMembers(room)
+	}()
 }
 
 func (h *Hub) recorderForClaimsLocked(claims *admissionClaims) *recorderRun {

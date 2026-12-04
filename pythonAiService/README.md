@@ -1,194 +1,71 @@
-# pythonAiService
+# 会议助手与视觉推理服务
 
-SmartMeet 的本地 AI 服务。
+正常使用不需要打开服务终端：会议助手由 Ubuntu 的 `smartmeet-ai` 托管，Qt 经已认证 Go 连接提问；本地虚拟背景和 YOLO 由客户端按需启动独立视觉进程。部署见 [共享 AI](../deploy/linux/README.md)，使用见 [运行指南](../docs/RUNNING.md)。
 
-当前职责：
+## 一个会议助手
 
-- A0/A1：AI 助手
-- A2：人像分割 `/segment`
-- A3：YOLO 检测 `/detect` 与 Qt 本地预览叠框
-- D4 共享转写在独立的 [pythonMeetingService](../pythonMeetingService/README.md)，使用 18081，用户测试已通过
-- D5：只读会议助手 `/meeting-agent`，通过受控工具查询当前场次记录
+客户端只保留会议助手，不再选择通用/项目模式。旧的 `ai/mode` 偏好不再读取，不会删除已有私有历史。
 
----
+- **总结讨论**：归纳已保存的议题、观点与决定，不擅自加入助手意见。
+- **分析与建议**：针对主要子问题给出判断、理由、限制及可执行建议；与会议结论分开，不凭空预测岗位缩减比例或伪造最新报告。
+- **待确认事项**：梳理缺失的依据和未解决问题，不编造负责人或期限。
 
-## 1. 当前接口
+三个按钮只是填入可编辑的问题，**点击发送后才调用模型**，不是三种助手模式。也可以直接输入“刚刚讲了什么”“你说你的看法”等问题。
 
-- `GET /healthz`
-- `POST /assistant`
-- `POST /meeting-agent`
-- `POST /segment`
-- `POST /detect`
+会议助手不会读取源码、项目事实文件或任意数据库，也没有联网搜索、会控、语音发言或写纪要工具。它只通过受控只读工具查询当前获准场次的公开聊天/转写，并可提供明确标注的常识分析。
 
----
+## 共享阶段摘要
 
-## 2. 当前边界
+助手工具栏的“阶段摘要”与私人问答分开。主持人 / 联席按需生成，Go 验证结构、编号与数据库来源后保存至 `meeting_summaries`；模型没有写库工具。摘要按主题、进展、决定、未决问题分组，空组不补造内容，展示覆盖范围、缺口和来源片段。
 
-当前服务：
+普通成员及迟到成员可读取本场最近 5 份版本，不调用模型。生成只传公开记录，不传私人问题或短期记忆；生成期间的新增消息可能不在各来源快照中。同一已保存请求重试返回原版本；新请求会重新推理。取消不撤回已提交的存储事务，可刷新核对。摘要快照不可编辑，暂无旧场次浏览或定时生成。
 
-- 不直接读取源码仓库
-- 不直接查询数据库
-- 不直接读取线上服务器实时状态
-- 默认用于本地客户端调用，个人助手问答不通过会议信令广播
-- 会议模式可经 Go 授权接口读取本场公开聊天/转写；通用/项目模式不会自动读取
-- 尚无长期私有问答存储、摘要工作流和纪要编辑导出
+纪要是独立的人工整理流程：从一份已保存摘要起草，由主持人/联席核对编辑，经 Go 做权限和版本检查后保存；Qt 可导出 Markdown / 文本。它不新增 Python 写库工具或模型请求，也不将人工改写宣称为 AI 已核验内容，见 [运行指南](../docs/RUNNING.md)。
 
-当前 `/segment`：
+## 接口
 
-- 已可独立使用
-- 已接入 Qt 客户端虚拟背景主线
+| 接口 | 用途 |
+|---|---|
+| `GET /healthz` | 服务、模型配置及视觉状态；`assistant_modes=["meeting"]` 表示只支持会议助手，不代表密钥或余额已验证 |
+| `POST /meeting-agent` | `task=question`（默认）进行问答，`task=summary` 生成结构化摘要草稿；必须提供 Go 签发的当前成员只读凭据和对话线程 |
+| `POST /segment` | 人像分割，返回 PNG 遮罩 |
+| `POST /detect` | YOLO 检测，返回框、类别与置信度 |
+| 旧 `POST /assistant` | 已下线，返回 `410`；没有规则兜底或通用/项目问答实现 |
 
-当前 `/detect`：
+服务器 HTTP 仅监听回环地址并验证内部服务密钥；Go 的 `ai_request` 只允许 `mode=meeting`。旧客户端请求 `general/project` 会被拒绝，不自动绕过会议授权。普通客户端不持有供应商 Key 或记录器凭据。
 
-- 已接入 Qt 本地预览，提供菜单开关
-- 叠框不进入推流；虚拟背景或共享开启时暂停检测
+WebSocket 摘要协议与验证方法见 [会议助手检查](../experiments/meeting_agent/README.md)。角色权限、持久化和成员通知由 Go 执行，Python 草稿响应不能作为“已保存”的依据。摘要与问答共用并发、频率和总时限，不另开无界任务。
 
----
+## 检索、引用与隐私
 
-## 3. 目录说明
+- 每次问题先预读聊天/转写各最近 20 条，再各补最多两页早期记录；每来源固定快照。模型可追加最多 4 次只读查询，每次最多 20 条。
+- 每条最多 800 字符，每来源所保留的唯一正文最多 12000 字符。范围、缺页、截断和录音缺口在 `coverage` 中显示；`has_more=false` 不证明读过更早记录。
+- 迟到且未发言的成员也能查本场此前已保存的公开记录。未开启转写、服务中断或未归档的语音无法补录；ASR 仍可能识别错误。
+- 回答区安全渲染 Markdown，来源可点击展开，执行详情单独收起；不自动打开外链或加载图片。来源编号来自本次查询，不代表每个语义判断已验证。
+- 输出状态区分已回答、证据不足、引用/格式失败。引用失败仅修复一次；失败或证据不足不自动写入短期记忆/私有历史，也不会退回固定项目答案。
+- 分析请求中的“有依据”指所引用的讨论主题/会议事实有来源，不代表助手观点或预测被证实；主题明确时可分析，不因会议尚无结论而一律判证据不足。
+- 问答仅本人可见，最近 8 条消息作为短期上下文。默认不保存；勾选后通过 Go 保存本人本场后续有效问答，可恢复最近线程及向前分页。
+- 新对话清空本机记忆，不删数据库记录；历史来源不代表本轮重新校验。切换用户/场次关闭保存勾选；没有会后浏览或删除入口。
+- 所选记录、问题与短期上下文会发给配置的大模型供应商。应用按账号隔离，不是端到端加密；取消不保证停止已发请求的计费。
 
-- [main.py](./main.py)
-- [ai_service.example.ini](./ai_service.example.ini)：无密钥示例；本机使用不入库的 `ai_service.ini`
-- [project_facts.md](./project_facts.md)
-- [requirements.txt](./requirements.txt)
-- [models/README.md](./models/README.md)
+## 配置与调试
 
----
+真实 `ai_service.ini` 不入 Git，示例见 [ai_service.example.ini](./ai_service.example.ini)。
 
-## 4. 安装与启动
+- 服务端：`[assistant] provider_mode=auto/openai_compatible`；配置有效的 `[llm]` Key、地址和模型。旧 `fallback_to_local` 字段不再使用。
+- 视觉端：`vision_service.ini` 禁用 LLM，运行时清除继承的 Key。每个 Qt 客户端使用独立端口，退出仅回收自己的视觉进程。
+- 项目事实文件 `project_facts.md` 仅保留作开发参考，不再加载或注入模型；不能声称助手读过项目源码。
+- 开发者可在项目根目录执行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\run-local-services.ps1`；只有调试本机问答时才将客户端 `assistant_transport=local`。
+- 手动运行本服务：进入本目录，使用已安装的 `.venv` 执行 `python -m uvicorn main:app --host 127.0.0.1 --port 18080`。18081 是独立的 [共享转写服务](../pythonMeetingService/README.md)，不能替代本服务。
 
-```powershell
-cd D:\QTcoding\SmartMeet\pythonAiService
-if (-not (Test-Path .\ai_service.ini)) { Copy-Item .\ai_service.example.ini .\ai_service.ini }
-python -m venv .venv
-.\.venv\Scripts\activate
-pip install -r requirements.txt
-python -m uvicorn main:app --host 127.0.0.1 --port 18080
-```
+无有效模型、供应商错误或工具查询失败都会明确提示；健康页的配置齐全标记不代表认证已通过。并发最多 2 个任务，单次总预算 180 秒。
 
----
+## 视觉模型
 
-## 5. 配置文件
+- 人像分割：`models/portrait_segmentation.onnx`，当前适配输入 192×192、`output_is_logits=false`，支持背景虚化、纯色与图片背景。
+- 检测：`models/yolo11n.onnx`，适用于本地预览叠框；共享或虚拟背景开启时暂停检测，检测框不发布给远端。
+- 依赖见 [requirements.txt](./requirements.txt)，模型约定见 [models/README.md](./models/README.md)。源码发行仍须准备运行时、模型及许可，不把服务端 Key 打入客户端。
 
-配置文件：
+## 验证
 
-- 本机 `ai_service.ini`（Git 忽略）；首次从 [示例](./ai_service.example.ini) 复制，填入本机参数，或用环境变量提供 API Key。已有文件不要覆盖。
-
-主要分段：
-
-- `[assistant]`
-  - 助手模式与本地回退策略
-- `[llm]`
-  - 真实大模型配置
-- `[segment]`
-  - A2 人像分割模型配置
-- `[detect]`
-  - A3 YOLO 检测模型配置
-
-支持环境变量覆盖：
-
-```powershell
-$env:SMARTMEET_AI_CONFIG="D:\QTcoding\SmartMeet\pythonAiService\ai_service.ini"
-$env:SMARTMEET_LLM_API_KEY="你的密钥"
-$env:SMARTMEET_SEGMENT_ENABLED="true"
-$env:SMARTMEET_SEGMENT_MODEL="D:\QTcoding\SmartMeet\pythonAiService\models\portrait_segmentation.onnx"
-$env:SMARTMEET_DETECT_ENABLED="true"
-$env:SMARTMEET_DETECT_MODEL="D:\QTcoding\SmartMeet\pythonAiService\models\yolo11n.onnx"
-```
-
----
-
-## 6. 健康检查
-
-```powershell
-curl http://127.0.0.1:18080/healthz
-```
-
-重点看：
-
-- `llm_ready`
-- `segment_ready`
-- `detect_ready`
-- `segment_note`
-- `detect_note`
-
----
-
-## 7. A2 分割
-
-当前推荐：
-
-- 模型：`portrait_segmentation.onnx`
-- 输入：`192x192`
-- `output_is_logits=false`
-
-测试 `/segment` 时：
-
-- 输入一张 base64 图片
-- 返回一张 PNG mask（base64）
-
----
-
-## 8. A3 检测
-
-当前推荐模型约定：
-
-- `pythonAiService/models/yolo11n.onnx`
-
-当前 `/detect` 返回：
-
-- 检测框
-- 类别 ID
-- 类别名
-- 置信度
-
-它现在适合做：
-
-- 服务端单独验证
-- 模型选择与阈值调试
-- Qt 本地预览调试叠框
-
-它现在还不负责：
-
-- 远端视频联动
-- OpenGL 叠加
-
----
-
-## 9. 项目事实文件
-
-[project_facts.md](./project_facts.md) 用来约束 AI 助手回答 SmartMeet 项目事实。
-
-如果这些事实变了，优先更新这份文件，而不是直接改写死在 `main.py` 里的提示词。
-
----
-
-## 10. 当前状态
-
-- A1：已收口
-- A2：已完成第一阶段并接入客户端
-- A3：`/detect`、Qt 本地预览叠框与菜单开关已接入
-- D4：共享音轨由独立语音服务处理；本服务不直接接收会议音频
-- D5 第一小步：已接入当前场次的受控只读工具、来源与取消，待实际模型问答测试
-
----
-
-## 11. 下一步
-
-以 [开发与部署计划](../docs/毕业设计开发与部署计划.md) 为准：D4 已通过，D5 只读查询待用户测试；后续补私有历史持久化、按需阶段摘要、纪要编辑保存导出，再进行本地联合验收。
-
-个人问答按用户、会议和线程隔离，不广播给其他成员。共享服务可先放在开发电脑，后续按资源部署；与现有视觉服务分离。当前不接入 TTS、主动语音发言或停止播报，详细范围见 [首模块计划](../docs/毕业设计首模块计划.md)。
-
-## 12. D5 只读会议助手
-
-1. **重启 18080 AI 服务**使新接口生效，命令仍使用第 4 节的 uvicorn；18081 是共享转写服务，二者不能替代。
-2. 入会后打开 AI 窗口，下拉选择“会议助手（只读）”。可问“最近讨论了什么”“有哪些事项还待确认”；结果显示工具执行与 `[C序号]/[T序号]` 来源、成员、时间及片段。
-3. 每次问题先经已认证业务连接申请 5 分钟只读凭据；Go 按当前成员和入会代次验证。凭据不发给模型，离会、清空、重新申请或服务重启后旧授权失效。
-4. 模型选择 `read_meeting_records` 查询聊天或转写，程序校验参数；单次最多 4 次工具调用、每次最多 20 条/单条 800 字符。结果标明范围、后续页和截断，不等于读完全部会议。
-5. 当前只支持本机 HTTP AI 入口；Go 记录接口为 `/agent/session`、`/agent/records`，只接受 Bearer 凭据，不接受调用方指定房间、用户名或 SQL。业务地址缺省 `http://192.168.16.132:9001`，可通过 `[meeting_agent] backend_url` 或 `SMARTMEET_AGENT_BACKEND_URL` 修改，不从模型参数取地址。
-
-所选公开记录与个人问题会发给已配置的大模型供应商；问答仅返回当前客户端，不进入房间广播或共享记录。当前记忆仅在客户端保留最近 8 条消息，切换用户/场次/模式或清空会重置，没有长期存储。
-
-“取消并清空”会中止客户端请求并撤销后续读权限；已发往模型的请求不保证立即停止计费。服务最多同时执行 2 个任务，单次总预算 180 秒；无模型或工具失败不回退为固定项目答案。来源校验只证明编号来自本次查询，**不保证模型的每个语义判断都正确**，仍需人工核对。
-
-复测见 [会议助手检查](../experiments/meeting_agent/README.md)。工具协议参考 [DeepSeek Chat Completions 文档](https://api-docs.deepseek.com/api/create-chat-completion/)，供应商/模型需支持函数工具调用。
+在本目录执行 `.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests`。客户端与服务端复测见 [会议助手检查](../experiments/meeting_agent/README.md)，工程进度见 [开发索引](../docs/development/README.md)，不作为产品已完成能力宣传。

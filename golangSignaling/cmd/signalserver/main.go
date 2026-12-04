@@ -29,6 +29,7 @@ func main() {
 	defer store.Close()
 
 	hub := server.NewHub(store, cfg.RTC)
+	hub.ConfigureAI(cfg.AI)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {

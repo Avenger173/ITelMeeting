@@ -30,12 +30,19 @@ func (hub *Hub) revokeAgentGrants(client *Client) {
 }
 
 func (hub *Hub) issueAgentGrant(client *Client) (map[string]any, string) {
+	return hub.issueAgentGrantFor(client, nil, "")
+}
+
+func (hub *Hub) issueAgentGrantFor(client *Client, expected *meetingSession, generation string) (map[string]any, string) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	if _, exists := hub.clients[client]; !exists || client.closing || !client.auth.Authed || client.info == nil || client.meeting == nil {
 		return nil, "not_joined"
 	}
 	info := client.info
+	if expected != nil && (client.meeting != expected || info.RTCSession != generation) {
+		return nil, "meeting_access_expired"
+	}
 	if info.User != client.auth.User || hub.memberBlockedLocked(info.Room, info.User) {
 		return nil, "forbidden"
 	}
@@ -106,21 +113,32 @@ func (hub *Hub) ServeAgent(writer http.ResponseWriter, request *http.Request) {
 	}
 	_ = http.NewResponseController(writer).SetReadDeadline(time.Now().Add(5 * time.Second))
 	var query struct {
-		Source   string `json:"source"`
-		Position string `json:"position"`
-		AfterSeq int64  `json:"after_seq"`
-		Limit    int    `json:"limit"`
+		Source     string `json:"source"`
+		Position   string `json:"position"`
+		AfterSeq   int64  `json:"after_seq"`
+		ThroughSeq *int64 `json:"through_seq"`
+		Limit      int    `json:"limit"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&query) != nil || decoder.Decode(&struct{}{}) != io.EOF || (query.Source != "chat" && query.Source != "transcript") || (query.Position != "recent" && query.Position != "after") || query.AfterSeq < 0 || query.Limit < 1 || query.Limit > 20 {
+	if decoder.Decode(&query) != nil || decoder.Decode(&struct{}{}) != io.EOF || (query.Source != "chat" && query.Source != "transcript") || (query.Position != "recent" && query.Position != "after") || query.AfterSeq < 0 || query.Limit < 1 || query.Limit > 20 || (query.ThroughSeq != nil && (*query.ThroughSeq < 0 || (query.Position == "after" && query.AfterSeq > *query.ThroughSeq))) {
 		agentJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_record_query"})
 		return
 	}
 	rows := []map[string]any{}
 	var highWater, next int64
 	var hasMore bool
+	invalidSnapshot := false
 	meeting.mu.Lock()
+	freezeSnapshot := func(current int64) int64 {
+		if query.ThroughSeq == nil {
+			return current
+		}
+		if *query.ThroughSeq > current {
+			invalidSnapshot = true
+		}
+		return min(current, *query.ThroughSeq)
+	}
 	appendRow := func(prefix string, seq int64, user, kind, content string, stamp int64) {
 		characters := []rune(content)
 		truncated := len(characters) > 800
@@ -134,7 +152,7 @@ func (hub *Hub) ServeAgent(writer http.ResponseWriter, request *http.Request) {
 		first, readErr := hub.chatStore.ReadChat(meeting.ID, 0, nil, 1)
 		err = readErr
 		if err == nil {
-			highWater = first.ThroughSeq
+			highWater = freezeSnapshot(first.ThroughSeq)
 			if query.Position == "recent" {
 				query.AfterSeq = max(int64(0), highWater-int64(query.Limit))
 			}
@@ -149,7 +167,7 @@ func (hub *Hub) ServeAgent(writer http.ResponseWriter, request *http.Request) {
 		first, readErr := hub.transcriptStore.ReadTranscript(meeting.ID, 0, nil, 1)
 		err = readErr
 		if err == nil {
-			highWater = first.ThroughSeq
+			highWater = freezeSnapshot(first.ThroughSeq)
 			if query.Position == "recent" {
 				query.AfterSeq = max(int64(0), highWater-int64(query.Limit))
 			}
@@ -166,6 +184,10 @@ func (hub *Hub) ServeAgent(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	meeting.mu.Unlock()
+	if invalidSnapshot {
+		agentJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid_record_snapshot"})
+		return
+	}
 	if err != nil {
 		agentJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "records_unavailable"})
 		return
@@ -174,5 +196,5 @@ func (hub *Hub) ServeAgent(writer http.ResponseWriter, request *http.Request) {
 		agentJSON(writer, http.StatusUnauthorized, map[string]string{"error": "meeting_access_expired"})
 		return
 	}
-	agentJSON(writer, http.StatusOK, map[string]any{"session_id": meeting.ID, "source": query.Source, "records": rows, "from_seq": query.AfterSeq, "through_seq": highWater, "next_seq": next, "has_more": hasMore})
+	agentJSON(writer, http.StatusOK, map[string]any{"session_id": meeting.ID, "source": query.Source, "records": rows, "from_seq": query.AfterSeq, "through_seq": highWater, "next_seq": next, "has_more": hasMore, "has_earlier": query.AfterSeq > 0})
 }

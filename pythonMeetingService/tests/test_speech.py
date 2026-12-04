@@ -27,7 +27,7 @@ def model_settings(test):
     model = Path(temporary.name)
     for name in ('model.int8.onnx', 'tokens.txt'):
         (model / name).write_bytes(b'unit-test-only')
-    return replace(Settings(), model_dir=model)
+    return replace(Settings(), model_dir=model,vad_enabled=False)
 
 
 class FakeRecognizer:

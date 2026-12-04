@@ -19,6 +19,8 @@ try {
     if($LASTEXITCODE -ne 0) { throw 'ASR dependency installation failed' }
     & $python -X utf8 (Join-Path $PSScriptRoot 'download_model.py')
     if($LASTEXITCODE -ne 0) { throw 'ASR model setup failed' }
+    & $python -X utf8 (Join-Path $PSScriptRoot 'download_vad.py')
+    if($LASTEXITCODE -ne 0) { throw 'VAD model setup failed' }
     Write-Output 'ASR setup complete. Run pythonMeetingService/run-local.ps1 next.'
 } finally {
     foreach($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name,$previous[$name],'Process') }

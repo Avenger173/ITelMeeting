@@ -1,3 +1,4 @@
+import argparse
 import json
 import re
 import subprocess
@@ -9,8 +10,12 @@ def query(statement):
     return result.stdout.strip()
 
 
-sessions = query("SELECT id,room FROM meeting_sessions WHERE room REGEXP '^agent_smoke_[0-9a-f]{8}$';").splitlines()
-assert 0<len(sessions)<50
+parser = argparse.ArgumentParser()
+parser.add_argument('--room',required=True)
+requested_room = parser.parse_args().room
+assert re.fullmatch(r'agent_smoke_[0-9a-f]{8}',requested_room)
+sessions = query("SELECT id,room FROM meeting_sessions WHERE room='"+requested_room+"';").splitlines()
+assert len(sessions) == 1
 for row in sessions:
     session,room = row.split('\t')
     assert re.fullmatch(r'[A-Z2-7]{26}',session) and re.fullmatch(r'agent_smoke_[0-9a-f]{8}',room)

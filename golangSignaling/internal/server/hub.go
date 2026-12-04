@@ -19,6 +19,12 @@ import (
 )
 
 type Hub struct {
+	ai              config.AIConfig
+	aiJobs          map[*Client]*aiJob
+	aiWindows       map[string]aiWindow
+	privateStore    privateAssistantStore
+	summaryStore    meetingSummaryStore
+	minutesStore    meetingMinutesStore
 	agentGrants     map[[32]byte]agentGrant
 	recorders       map[string]*recorderRun
 	chatStore       meetingChatStore
@@ -43,6 +49,8 @@ type Hub struct {
 
 func NewHub(store *storage.Store, rtcOptions ...config.RTCConfig) *Hub {
 	hub := &Hub{
+		aiJobs:        make(map[*Client]*aiJob),
+		aiWindows:     make(map[string]aiWindow),
 		agentGrants:   make(map[[32]byte]agentGrant),
 		recorders:     make(map[string]*recorderRun),
 		roomMeetings:  make(map[string]*meetingSession),
@@ -59,6 +67,9 @@ func NewHub(store *storage.Store, rtcOptions ...config.RTCConfig) *Hub {
 		roomKicks:          make(map[string]map[string]*kickState),
 	}
 	if store != nil {
+		hub.privateStore = store
+		hub.summaryStore = store
+		hub.minutesStore = store
 		hub.chatStore = store
 		hub.transcriptStore = store
 	}
@@ -153,6 +164,7 @@ func (c *Client) sendJSON(v any) error {
 }
 
 func (h *Hub) onSocketClosed(c *Client) {
+	h.cancelAI(c)
 	room := h.detachClientRoom(c, "disconnect")
 
 	h.mu.Lock()
@@ -199,7 +211,12 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 	}
 
 	switch base.Type {
+	case "ai_request":
+		h.handleAIRequest(c, raw)
+	case "assistant_private_save", "assistant_private_history":
+		h.handlePrivateAssistant(c, raw)
 	case "agent_revoke":
+		h.cancelAI(c)
 		h.revokeAgentGrants(c)
 	case "agent_grant":
 		var request struct {
@@ -267,6 +284,10 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 			return err
 		}
 		h.handleChatHistory(c, msg)
+	case "meeting_summary_history":
+		h.handleSummaryHistory(c, raw)
+	case "meeting_minutes_read", "meeting_minutes_save":
+		h.handleMinutes(c, raw)
 	case "transcript_history":
 		var request chatHistoryRequest
 		if err := json.Unmarshal(raw, &request); err != nil {
@@ -481,6 +502,7 @@ func (h *Hub) handleJoin(c *Client, msg joinMessage) {
 }
 
 func (h *Hub) handleLeave(c *Client) {
+	h.cancelAI(c)
 	room := h.detachClientRoom(c, "client_leave")
 	if room != "" {
 		h.broadcastMembers(room)
@@ -698,6 +720,9 @@ func (h *Hub) removeClientFromRoomLocked(c *Client) string {
 }
 
 func (h *Hub) detachClientRoomLocked(c *Client, reason string) string {
+	if job := h.aiJobs[c]; job != nil {
+		job.cancel()
+	}
 	if c.info == nil {
 		return ""
 	}

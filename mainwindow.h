@@ -42,6 +42,7 @@
 #include "aidetectionclient.h"
 #include "meetingchatclient.h"
 #include "sharedrecordercontroller.h"
+#include "localvisionservice.h"
 
 // =========================
 // 项目内部模块头文件
@@ -233,6 +234,7 @@ private:
     void applyLocalVideoSource();                            // 应用摄像头/共享源切换
     void applyBeautyToWorker();                              // 同步美颜参数到采集线程
     void applyAiVirtualBackgroundToWorker();                 // 同步 A2 虚拟背景参数到采集线程
+    void ensureLocalVisionService();
     void applyAudioDenoiseToWorker();                        // 同步 A4 麦克风降噪参数到采集线程
     void setBeautyMode(const QString &modeName, int level);  // 设置美颜模式与强度
     void setAudioDenoiseMode(const QString &modeName);       // 设置 A4 麦克风降噪模式
@@ -374,7 +376,10 @@ private:
     QString signalUrl = "ws://8.166.132.119:9001"; // 信令服务地址
     QString rtmpPublishBaseUrl = "rtmp://8.166.132.119/live"; // RTMP推流基地址
     QString rtmpPlayBaseUrl = "rtmp://8.166.132.119/live";    // RTMP拉流基地址
-    bool aiAssistantEnabled = true;                            // 是否启用本地 AI 助手
+    bool aiAssistantEnabled = true;
+    bool aiServerManaged = true;
+    bool visionAutoStart = true;
+    LocalVisionService* localVision = nullptr;
     QString aiServiceBaseUrl = "http://127.0.0.1:18080";     // AI 服务基地址
     int aiTimeoutMs = 600000;                                  // AI 请求超时
     QString aiAssistantName = QStringLiteral("AI助手");       // AI 助手显示名

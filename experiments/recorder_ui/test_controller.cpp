@@ -13,6 +13,20 @@ private:
                 {"room","room"},{"session_id","session"},{"url","ws://127.0.0.1:7880"},{"token","unit-only-token"}};
     }
 private slots:
+    void serverManagedLaunchNeedsNoLocalEndpoint() {
+        SharedRecorderController controller;
+        controller.setServiceUrl(QUrl());
+        controller.setContext(true,"room","session","ws://127.0.0.1:9001");
+        QSignalSpy controls(&controller,&SharedRecorderController::sendControl), messages(&controller,&SharedRecorderController::message);
+        controller.start();
+        QJsonObject response{{"type","recorder_result"},{"state","starting"},{"managed",true},{"room","room"},{"session_id","session"},{"request_id",controls.first().first().toJsonObject().value("request_id")}};
+        controller.receive(response);
+        QVERIFY(!controller.pending());
+        QCOMPARE(controls.size(),1);
+        QVERIFY(messages.last().first().toString().contains(QStringLiteral("服务器已接管")));
+        controller.receive(response);
+        QCOMPARE(messages.size(),1);
+    }
     void authorizationAndLateReplies() {
         SharedRecorderController controller;
         QSignalSpy controls(&controller,&SharedRecorderController::sendControl);

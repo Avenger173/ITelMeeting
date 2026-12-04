@@ -10,6 +10,7 @@ import sys
 import time
 
 from speech import SpeechError
+from vad import verify_model
 
 
 class RecorderManager:
@@ -21,7 +22,8 @@ class RecorderManager:
 
     def health(self):
         return dict(enabled=self.settings.recorder_enabled,active=sum(not job['task'].done() for job in self.jobs.values()),
-                    capacity=self.settings.recorder_max_workers)
+                    capacity=self.settings.recorder_max_workers,vad_enabled=self.settings.vad_enabled,
+                    vad_model_available=self.settings.vad_model.is_file(),vad_backend='silero-vad/sherpa-onnx')
 
     def validate(self, grant):
         if not self.settings.recorder_enabled or self.closed:
@@ -39,6 +41,8 @@ class RecorderManager:
             raise SpeechError('recorder_dependency_missing')
         if not self.settings.enabled or not all((self.settings.model_dir/name).is_file() for name in ('model.int8.onnx','tokens.txt')):
             raise SpeechError('asr_model_missing')
+        if self.settings.vad_enabled:
+            verify_model(self.settings.vad_model)
 
     def view(self, job):
         return {field:job[field] for field in ('run_id','state','segments','error')}
@@ -107,7 +111,7 @@ class RecorderManager:
                         job['segments'] += 1
                     elif kind == 'recorder_error':
                         code = event.get('code')
-                        safe_codes = ('archive_bad_args','archive_storage_unavailable','archive_message_conflict','archive_recorder_not_active','archive_rejected','archive_ack_timeout','archive_queue_full','processor_failed')
+                        safe_codes = ('archive_bad_args','archive_storage_unavailable','archive_message_conflict','archive_recorder_not_active','archive_rejected','archive_ack_timeout','archive_queue_full','processor_failed','vad_failed','vad_model_missing','vad_model_invalid')
                         job['error'] = code if code in safe_codes else 'worker_failed'
 
             async def errors():

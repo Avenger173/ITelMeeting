@@ -1,4 +1,6 @@
 import asyncio
+import hmac
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -73,6 +75,9 @@ class RequestSizeLimit:
 
 def create_app(settings=None, engine=None):
     settings = settings or load_settings()
+    internal_key = os.getenv('SMARTMEET_INTERNAL_KEY', '').strip()
+    if os.getenv('SMARTMEET_SERVICE_ROLE') == 'server' and len(internal_key) < 32:
+        raise RuntimeError('Server profile requires internal service authentication')
 
     @asynccontextmanager
     async def lifespan(application):
@@ -85,6 +90,12 @@ def create_app(settings=None, engine=None):
             await asyncio.to_thread(application.state.speech.close)
 
     application = FastAPI(title='SmartMeet Meeting Service', version='0.1.0', lifespan=lifespan)
+    @application.middleware('http')
+    async def internal_auth(request, call_next):
+        supplied = request.headers.get('X-SmartMeet-Internal-Key', '')
+        if internal_key and request.url.path != '/healthz' and not hmac.compare_digest(supplied.encode(), internal_key.encode()):
+            return JSONResponse(status_code=403, content={'detail': 'internal_access_denied'})
+        return await call_next(request)
     @application.exception_handler(RequestValidationError)
     async def validation_error(request, error):
         if request.url.path == '/recorders':

@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>AI助手</string>
+   <string>会议助手</string>
   </property>
   <property name="styleSheet">
    <string notr="true">QDialog {
@@ -20,7 +20,7 @@
 QLabel {
     color: #d8e1ef;
 }
-QComboBox, QTextEdit, QPlainTextEdit {
+QTextEdit, QTextBrowser, QPlainTextEdit {
     background: #111a2b;
     color: #edf2fb;
     border: 1px solid #31425e;
@@ -30,25 +30,6 @@ QComboBox, QTextEdit, QPlainTextEdit {
 }
 QTextEdit:disabled, QPlainTextEdit:disabled {
     color: #aab7cb;
-}
-QComboBox {
-    min-height: 34px;
-    padding: 6px 12px;
-    padding-right: 30px;
-}
-QComboBox::drop-down {
-    width: 28px;
-    border: none;
-    background: #1a2740;
-    border-top-right-radius: 10px;
-    border-bottom-right-radius: 10px;
-    subcontrol-origin: padding;
-    subcontrol-position: top right;
-}
-QComboBox::down-arrow {
-    image: url(:/assets/icons/chevron_down_light.svg);
-    width: 12px;
-    height: 8px;
 }
 QPushButton {
     min-height: 34px;
@@ -174,14 +155,14 @@ QLabel#subtitleLabel {
       <item>
        <widget class="QLabel" name="titleLabel">
         <property name="text">
-         <string>AI助手</string>
+         <string>会议助手</string>
         </property>
        </widget>
       </item>
       <item>
        <widget class="QLabel" name="subtitleLabel">
         <property name="text">
-         <string>本地独立问答窗口，不会把你的提问广播给房间其他成员。</string>
+         <string>回顾讨论、分析问题与梳理待确认事项。个人问答不广播。</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
@@ -192,39 +173,49 @@ QLabel#subtitleLabel {
     </widget>
    </item>
    <item>
-    <layout class="QHBoxLayout" name="modeLayout">
+    <layout class="QHBoxLayout" name="quickPromptLayout">
      <property name="spacing">
       <number>8</number>
      </property>
      <item>
-      <widget class="QLabel" name="modeLabel">
+      <widget class="QPushButton" name="recapButton">
        <property name="text">
-        <string>助手模式</string>
+        <string>总结讨论</string>
+       </property>
+       <property name="toolTip">
+        <string>填入总结问题，确认后发送；不自动调用模型。</string>
        </property>
       </widget>
      </item>
      <item>
-      <widget class="QComboBox" name="modeComboBox">
-       <property name="minimumSize">
-        <size>
-         <width>140</width>
-         <height>48</height>
-        </size>
+      <widget class="QPushButton" name="analysisButton">
+       <property name="text">
+        <string>分析与建议</string>
        </property>
-       <item>
-        <property name="text">
-         <string>通用助手</string>
-        </property>
-       </item>
-       <item>
-        <property name="text">
-         <string>项目助手</string>
-        </property>
-       </item>
+       <property name="toolTip">
+        <string>填入分析问题，要求判断、理由和可执行建议；确认后发送。</string>
+       </property>
       </widget>
      </item>
      <item>
-      <spacer name="modeSpacer">
+      <widget class="QPushButton" name="questionsButton">
+       <property name="text">
+        <string>待确认事项</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="stageSummaryButton">
+       <property name="text">
+        <string>阶段摘要</string>
+       </property>
+       <property name="toolTip">
+        <string>浏览本场共享摘要；主持人/联席可按需生成，不读取私人问答。</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="quickPromptSpacer">
        <property name="orientation">
         <enum>Qt::Orientation::Horizontal</enum>
        </property>
@@ -244,7 +235,7 @@ QLabel#subtitleLabel {
       <string notr="true">color:#c5d2e7;background:#111927;border:1px solid #2d3f5d;border-radius:10px;padding:10px 12px;</string>
      </property>
      <property name="text">
-      <string>通用助手：普通问题也可以直接问。</string>
+      <string>会议事实附来源；助手分析不等于会议结论。</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -262,7 +253,7 @@ QLabel#subtitleLabel {
     </widget>
    </item>
    <item>
-    <widget class="QPlainTextEdit" name="historyPlainTextEdit">
+    <widget class="QTextBrowser" name="historyPlainTextEdit">
      <property name="minimumSize">
       <size>
        <width>0</width>
@@ -272,8 +263,11 @@ QLabel#subtitleLabel {
      <property name="readOnly">
       <bool>true</bool>
      </property>
-     <property name="maximumBlockCount">
-      <number>1000</number>
+     <property name="openLinks">
+      <bool>false</bool>
+     </property>
+     <property name="openExternalLinks">
+      <bool>false</bool>
      </property>
      <property name="placeholderText">
       <string>这里会显示你的提问、AI 的回答，以及等待中的“思考中…”提示。</string>
