@@ -428,6 +428,23 @@ private slots:
         ask(dialog);
         QVERIFY(requests.last().first().toJsonObject().value("history").toArray().isEmpty());
     }
+    void serviceFailurePreservesQuestionWithoutAutomaticRetryOrSave() {
+        for(const QString& code:{QString("ai_service_unavailable"),QString("ai_service_invalid_response"),QString("agent_timeout"),QString("agent_upstream_unavailable")}){
+            AiAssistantDialog dialog;configure(dialog,9);dialog.setServerManaged(true);dialog.findChild<QCheckBox*>("savePrivateHistory")->setChecked(true);
+            QSignalSpy requests(&dialog,&AiAssistantDialog::requestServerAnswer),saves(&dialog,&AiAssistantDialog::sendPrivateRequest);
+            ask(dialog);const auto original=requests.last().first().toJsonObject();auto failure=original;failure["type"]="ai_error";failure["code"]=code;dialog.receiveServerAnswer(failure);
+            auto* prompt=dialog.findChild<QTextEdit*>("promptTextEdit");QCOMPARE(prompt->toPlainText(),original.value("message").toString());QVERIFY(dialog.findChild<QPushButton*>("sendButton")->isEnabled());
+            QCOMPARE(requests.size(),1);QCOMPARE(saves.size(),0);QVERIFY(!dialog.findChild<QTextBrowser*>("historyPlainTextEdit")->toPlainText().contains(QStringLiteral("请先运行 18080")));
+            QVERIFY(QMetaObject::invokeMethod(&dialog,"onSendClicked"));QCOMPARE(requests.size(),2);QVERIFY(requests.last().first().toJsonObject().value("history").toArray().isEmpty());QVERIFY(requests.last().first().toJsonObject().value("request_id")!=original.value("request_id"));
+            dialog.setMeetingContext(false,{});dialog.receiveServerAnswer(failure);QVERIFY(!dialog.findChild<QPushButton*>("sendButton")->isEnabled());
+        }
+    }
+    void unavailableSummaryDoesNotReplaceExistingVersion() {
+        MeetingSummaryDialog dialog;dialog.setContext(true,"room","session",true,false);QSignalSpy requests(&dialog,&MeetingSummaryDialog::requestHistory);dialog.openSummary();
+        auto history=requests.last().first().toJsonObject();history["type"]="meeting_summary_history";history["summaries"]=QJsonArray{savedSummary()};dialog.receive(history);
+        auto* display=dialog.findChild<QTextBrowser*>();const auto original=display->toPlainText();QVERIFY(original.contains("shared-only-record"));
+        dialog.finishGeneration(QJsonObject{{"type","ai_error"},{"code","ai_service_unavailable"}});QCOMPARE(display->toPlainText(),original);
+    }
     void oneAssistantIgnoresOldModeAndQuickPromptsDoNotAutoSend() {
         QSettings settings("SmartMeet","SmartMeet");
         settings.setValue("ai/mode","project");

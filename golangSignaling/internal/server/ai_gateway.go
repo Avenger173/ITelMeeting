@@ -219,11 +219,8 @@ func (hub *Hub) handleAIRequest(client *Client, raw []byte) {
 			return
 		}
 		var reply map[string]json.RawMessage
-		if json.Unmarshal(data, &reply) != nil {
-			fail("ai_service_invalid_response")
-			return
-		}
 		if status != http.StatusOK {
+			_ = json.Unmarshal(data, &reply)
 			var detail string
 			_ = json.Unmarshal(reply["detail"], &detail)
 			allowed := map[string]bool{"agent_llm_unavailable": true, "agent_llm_auth_failed": true, "agent_llm_balance_insufficient": true, "agent_llm_access_denied": true, "agent_llm_model_unavailable": true, "agent_llm_request_invalid": true, "agent_llm_rate_limited": true, "agent_tool_not_used": true, "agent_timeout": true, "agent_busy": true, "meeting_access_expired": true, "agent_upstream_unavailable": true}
@@ -234,6 +231,10 @@ func (hub *Hub) handleAIRequest(client *Client, raw []byte) {
 				detail = "ai_service_unavailable"
 			}
 			fail(detail)
+			return
+		}
+		if json.Unmarshal(data, &reply) != nil {
+			fail("ai_service_invalid_response")
 			return
 		}
 		if ctx.Err() != nil {

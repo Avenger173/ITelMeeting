@@ -21,6 +21,7 @@ void SharedRecorderController::setServiceUrl(const QUrl& url)
 void SharedRecorderController::reset()
 {
     requestId.clear();
+    stopRequestId.clear();
     launchingRun.clear();
     if (launchReply) { launchReply->disconnect(this); launchReply->abort(); launchReply->deleteLater(); launchReply = nullptr; }
     emit changed();
@@ -38,6 +39,7 @@ void SharedRecorderController::setContext(bool active, const QString& room, cons
 void SharedRecorderController::start()
 {
     if (!connected || sessionId.isEmpty() || pending()) return;
+    stopRequestId.clear();
     requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString expected = requestId;
     emit sendControl({{"type","recorder_control"},{"action","prepare"},{"request_id",requestId}});
@@ -53,21 +55,28 @@ void SharedRecorderController::start()
 void SharedRecorderController::stop()
 {
     reset();
-    if (connected) emit sendControl({{"type","recorder_control"},{"action","stop"},{"request_id",QUuid::createUuid().toString(QUuid::WithoutBraces)}});
+    if (connected) {stopRequestId=QUuid::createUuid().toString(QUuid::WithoutBraces);emit sendControl({{"type","recorder_control"},{"action","stop"},{"request_id",stopRequestId}});}
 }
 
 void SharedRecorderController::cancelLaunch(const QString& run)
 {
-    if (connected && !run.isEmpty()) emit sendControl({{"type","recorder_control"},{"action","stop"},{"run_id",run},{"request_id",QUuid::createUuid().toString(QUuid::WithoutBraces)}});
+    if (connected && !run.isEmpty()) {stopRequestId=QUuid::createUuid().toString(QUuid::WithoutBraces);emit sendControl({{"type","recorder_control"},{"action","stop"},{"run_id",run},{"request_id",stopRequestId}});}
 }
 
 void SharedRecorderController::receive(const QJsonObject& payload)
 {
     const QString kind = payload.value("type").toString();
     if (kind == "recorder_error" || kind == "recorder_result") {
+        const QString responseId=payload.value("request_id").toString();
+        const bool starting=!requestId.isEmpty()&&responseId==requestId;
+        const bool stopping=!stopRequestId.isEmpty()&&responseId==stopRequestId;
+        if(!connected||(!starting&&!stopping))return;
         if (payload.value("managed").toBool() && payload.value("state").toString() == "starting" && (requestId.isEmpty() || payload.value("request_id").toString() != requestId || payload.value("room").toString() != roomId || payload.value("session_id").toString() != sessionId)) return;
         if (payload.value("request_id").toString() == requestId) requestId.clear();
-        emit message(kind == "recorder_error" ? QStringLiteral("共享转写操作未完成，请检查主持权限与服务器状态（%1）").arg(payload.value("code").toString()) : (payload.value("managed").toBool() && payload.value("state").toString() == "starting" ? QStringLiteral("服务器已接管共享转写，正在连接媒体；无需本机启动语音服务") : QStringLiteral("共享转写停止授权已提交")));
+        if(stopping)stopRequestId.clear();
+        const QString code=payload.value("code").toString();
+        const QString failure=code=="server_recorder_unavailable"?QStringLiteral("服务器转写服务暂不可用，未启动的授权已清理；基础会议和已保存记录不受影响，恢复后需主持人手动重新开启；中断期间的语音不会自动补录"):QStringLiteral("共享转写操作未完成，请检查主持权限与服务器状态（%1）；基础会议可继续").arg(code);
+        emit message(kind == "recorder_error" ? failure : (payload.value("managed").toBool() && payload.value("state").toString() == "starting" ? QStringLiteral("服务器已接管共享转写，正在连接媒体；无需本机启动语音服务") : QStringLiteral("共享转写停止授权已提交")));
         emit changed();
         return;
     }

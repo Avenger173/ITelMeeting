@@ -13,6 +13,29 @@ private:
                 {"room","room"},{"session_id","session"},{"url","ws://127.0.0.1:7880"},{"token","unit-only-token"}};
     }
 private slots:
+    void serviceFailureCanRetryWithoutRejoining() {
+        SharedRecorderController controller;controller.setContext(true,"room","session","ws://127.0.0.1:9001");
+        QSignalSpy controls(&controller,&SharedRecorderController::sendControl), messages(&controller,&SharedRecorderController::message);
+        controller.start();auto failure=controls.first().first().toJsonObject();failure["type"]="recorder_error";failure["code"]="server_recorder_unavailable";controller.receive(failure);
+        QVERIFY(!controller.pending());QVERIFY(messages.last().first().toString().contains(QStringLiteral("基础会议")));QVERIFY(messages.last().first().toString().contains(QStringLiteral("不会自动补录")));
+        controller.start();QCOMPARE(controls.size(),2);QVERIFY(controller.pending());QVERIFY(controls.last().first().toJsonObject().value("request_id")!=failure.value("request_id"));
+    }
+    void lateErrorFromOldSessionDoesNotTouchNewStart() {
+        SharedRecorderController controller;controller.setContext(true,"room","session","ws://127.0.0.1:9001");
+        QSignalSpy controls(&controller,&SharedRecorderController::sendControl), messages(&controller,&SharedRecorderController::message);
+        controller.start();auto old=controls.first().first().toJsonObject();old["type"]="recorder_error";old["code"]="server_recorder_unavailable";
+        controller.setContext(true,"next-room","next-session","ws://127.0.0.1:9001");controller.start();controller.receive(old);
+        QVERIFY(controller.pending());QCOMPARE(messages.size(),0);
+        controller.receive(QJsonObject{{"type","recorder_error"},{"code","server_recorder_unavailable"}});QCOMPARE(messages.size(),0);
+    }
+    void lateStopAckCannotFinishANewerStart() {
+        SharedRecorderController controller;controller.setContext(true,"room","session","ws://127.0.0.1:9001");
+        QSignalSpy controls(&controller,&SharedRecorderController::sendControl), messages(&controller,&SharedRecorderController::message);
+        controller.start();controller.stop();auto stopped=controls.last().first().toJsonObject();stopped["type"]="recorder_result";stopped["state"]="off";
+        controller.start();controller.receive(stopped);QVERIFY(controller.pending());QCOMPARE(messages.size(),0);
+        controller.stop();auto current=controls.last().first().toJsonObject();current["type"]="recorder_result";current["state"]="off";controller.receive(current);QCOMPARE(messages.size(),1);
+        controller.receive(current);QCOMPARE(messages.size(),1);
+    }
     void serverManagedLaunchNeedsNoLocalEndpoint() {
         SharedRecorderController controller;
         controller.setServiceUrl(QUrl());

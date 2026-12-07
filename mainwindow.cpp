@@ -4756,7 +4756,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         const QString recorderState = obj.value("recorder_state").toString(QStringLiteral("off"));
         if (sharedRecorderState != recorderState) {
             sharedRecorderState = recorderState;
-            appendRoomEvent(recorderState == "off" ? QStringLiteral("共享记录器授权已结束") :
+            appendRoomEvent(recorderState == "off" ? QStringLiteral("共享转写已停止或连接中断；已保存记录仍可查看，停止期间的语音不会自动补录") :
                             recorderState == "receiving" ? QStringLiteral("共享转写已连接媒体；已保存文字可在“转写”页查看，不代表每段音频均识别成功") :
                             QStringLiteral("主持人已授权共享音轨记录器，正在准备"));
             updateMeetingHeaderUi();

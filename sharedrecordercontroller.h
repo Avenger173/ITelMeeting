@@ -26,7 +26,7 @@ private:
     void reset();
     QNetworkAccessManager network;
     QPointer<QNetworkReply> launchReply;
-    QString roomId, sessionId, signalAddress, requestId, launchingRun;
+    QString roomId, sessionId, signalAddress, requestId, launchingRun, stopRequestId;
     bool connected = false;
     QUrl serviceAddress = QUrl(QStringLiteral("http://127.0.0.1:18081"));
 };

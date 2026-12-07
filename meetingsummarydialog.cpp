@@ -204,6 +204,7 @@ void MeetingSummaryDialog::finishGeneration(const QJsonObject& response)
     else if (code == "summary_forbidden") message = QStringLiteral("仅主持人/联席可生成摘要，已有版本仍可浏览。") ;
     else if (code == "summary_validation_failed") message = QStringLiteral("摘要结构或引用校验未通过，未保存新版本。") ;
     else if (code == "operation_cancelled") message = QStringLiteral("生成已取消或会话已变化。已提交的事务可能保留，可刷新核对。") ;
+    else if (code == "ai_service_unavailable" || code == "ai_gateway_disabled" || code == "agent_upstream_unavailable" || code == "agent_timeout") message = QStringLiteral("AI 服务暂不可用或响应超时；已有总结与纪要未被覆盖，仍可查看、编辑和导出，基础会议可继续。请稍后手动重试。");
     status->setText(message);
 }
 

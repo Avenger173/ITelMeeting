@@ -244,7 +244,9 @@ void AiAssistantDialog::receiveServerAnswer(const QJsonObject& response)
     else {
         const QString code = response.value("code").toString();
         QString reason = QStringLiteral("服务器 AI 操作未完成（%1），请稍后重试或联系管理员").arg(code);
-        if (code == "ai_service_unavailable" || code == "ai_gateway_disabled") reason = QStringLiteral("服务器 AI 服务尚未就绪，请联系管理员；不需要在本机启动问答服务");
+        if (code == "ai_service_unavailable" || code == "ai_gateway_disabled") reason = QStringLiteral("服务器 AI 服务暂不可用，基础会议可继续；请稍后重试或联系管理员，不需要在本机启动问答服务");
+        else if (code == "ai_service_invalid_response") reason = QStringLiteral("服务器 AI 返回格式异常，本次不作为回答或会议结论；基础会议可继续，请稍后重试");
+        else if (code == "agent_upstream_unavailable") reason = QStringLiteral("大模型服务暂不可用，基础会议可继续；请稍后重试，不会回退为编造的固定答案");
         else if (code == "not_joined" || code == "meeting_access_expired") reason = QStringLiteral("请先登录并加入会议后再提问");
         else if (code == "ai_user_rate_limited" || code == "agent_busy" || code == "agent_llm_rate_limited") reason = QStringLiteral("提问过于频繁或服务器繁忙，请稍后重试");
         else if (code == "agent_llm_auth_failed" || code == "agent_llm_balance_insufficient") reason = QStringLiteral("服务器的大模型密钥或账户状态异常，请联系管理员");
@@ -253,6 +255,7 @@ void AiAssistantDialog::receiveServerAnswer(const QJsonObject& response)
         else if (code == "meeting_records_unavailable" || code == "agent_invalid_record_response" || code == "agent_record_snapshot_changed") reason = QStringLiteral("会议记录查询或快照校验未完成，请稍后重试；不能据此认定会议没有记录");
         else if (code == "agent_tool_budget_exceeded") reason = QStringLiteral("本次补查达到预算上限，请缩小问题范围后重试");
         resolvePendingTranscript(assistantName,reason);
+        if(meetingConnected && ui->promptTextEdit->toPlainText().trimmed().isEmpty())ui->promptTextEdit->setPlainText(prompt);
     }
     updateUiState();
 }
@@ -569,8 +572,10 @@ bool AiAssistantDialog::submitPrompt(const QString &prompt)
         const QString expected = serverRequestId;
         QTimer::singleShot(200000,this,[this,expected]{
             if (serverRequestId != expected) return;
+            const QString failedPrompt=queuedPrompt;
             cancelCurrent();
-            resolvePendingTranscript(assistantName,QStringLiteral("服务器响应超时，请稍后重试。"));
+            resolvePendingTranscript(assistantName,QStringLiteral("服务器响应超时，基础会议可继续；问题已保留，可手动重新发送。"));
+            if(meetingConnected&&ui->promptTextEdit->toPlainText().trimmed().isEmpty())ui->promptTextEdit->setPlainText(failedPrompt);
             updateUiState();
         });
         emit requestServerAnswer(QJsonObject{{"type","ai_request"},{"request_id",serverRequestId},{"room",roomId},{"session_id",meetingSessionId},{"thread_id",threadId},{"mode","meeting"},{"message",cleanPrompt},{"history",history}});
