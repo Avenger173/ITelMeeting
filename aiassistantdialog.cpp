@@ -1,6 +1,8 @@
 #include "aiassistantdialog.h"
 #include "ui_aiassistantdialog.h"
 #include "meetingsummarydialog.h"
+#include "assistanttext.h"
+#include "avatarstore.h"
 
 #include <QDateTime>
 #include <QEvent>
@@ -42,7 +44,7 @@ QString plainHtml(const QString& text)
 QString markdownHtml(const QString& text)
 {
     TranscriptDocument document;
-    document.setMarkdown(text,QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+    document.setMarkdown(AssistantText::normalize(text),QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
     QList<int> images;
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         for (auto fragment = block.begin(); !fragment.atEnd(); ++fragment) {
@@ -96,15 +98,21 @@ AiAssistantDialog::AiAssistantDialog(QWidget *parent)
     connect(ui->analysisButton,&QPushButton::clicked,this,[this]{ openWithPrompt(QStringLiteral("请围绕刚刚讨论的各个主要问题，逐项给出你的判断、理由、限制条件和具体建议。请重点分析，不要只重复转写；标明这是助手分析，不是会议结论。涉及比例或预测时，没有可靠依据就明确不能定量。")); });
     connect(ui->questionsButton,&QPushButton::clicked,this,[this]{ openWithPrompt(QStringLiteral("请根据本场记录，列出还未解决的问题、缺失的依据和下一步应确认的事项；不要编造负责人或期限。")); });
     connect(ui->stageSummaryButton,&QPushButton::clicked,this,&AiAssistantDialog::openStageSummary);
+    ui->stageSummaryButton->setText(QStringLiteral("会议记录"));
+    ui->stageSummaryButton->setToolTip(QStringLiteral("打开首页档案，查看各场会议记录、共享总结与纪要；不会调用模型或把旧档案带入当前问答。"));
+    disconnect(ui->stageSummaryButton,&QPushButton::clicked,this,&AiAssistantDialog::openStageSummary);
+    connect(ui->stageSummaryButton,&QPushButton::clicked,this,&AiAssistantDialog::openArchiveRequested);
+    ui->recapButton->setText(QStringLiteral("回顾刚才的话"));
 
     privateHistory = new PrivateAssistantClient(this);
-    savePrivateHistory = new QCheckBox(QStringLiteral("保存后续问答（仅本人本场可恢复）"),this);
+    savePrivateHistory = new QCheckBox(QStringLiteral("自动保存本场新问答（仅自己可见）"),this);
     savePrivateHistory->setObjectName("savePrivateHistory");
     savePrivateHistory->setStyleSheet(QStringLiteral("QCheckBox { color: #d8e1ef; spacing: 8px; }"));
     savePrivateHistory->setToolTip(QStringLiteral("默认关闭。勾选后，后续成功的会议问答保存到业务服务器；不会广播，也不会补存之前的回答。"));
-    restorePrivateButton = new QPushButton(QStringLiteral("恢复最近对话"),this);
-    earlierPrivateButton = new QPushButton(QStringLiteral("更早记录"),this);
-    retryPrivateButton = new QPushButton(QStringLiteral("重试保存"),this);
+    restorePrivateButton = new QPushButton(QStringLiteral("恢复本人本场最近对话"),this);
+    restorePrivateButton->setToolTip(QStringLiteral("仅恢复本人在当前场次最近保存的一段 AI 对话；所有已存对话可在会议记录→我的AI问答查看，不读取上一场会议。"));
+    earlierPrivateButton = new QPushButton(QStringLiteral("该对话上一页"),this);
+    retryPrivateButton = new QPushButton(QStringLiteral("重试上传本轮问答（不重新提问）"),this);
     restorePrivateButton->setObjectName("restorePrivateButton");
     earlierPrivateButton->setObjectName("earlierPrivateButton");
     retryPrivateButton->setObjectName("retryPrivateButton");
@@ -117,9 +125,19 @@ AiAssistantDialog::AiAssistantDialog(QWidget *parent)
     historyActions->addWidget(retryPrivateButton);
     historyActions->addStretch();
     auto* contentLayout = qobject_cast<QVBoxLayout*>(layout());
-    contentLayout->insertWidget(3,savePrivateHistory);
-    contentLayout->insertLayout(4,historyActions);
-    contentLayout->insertWidget(5,privateHistoryStatus);
+    auto* settingsButton=new QPushButton(QStringLiteral("对话设置与本场私有历史"),this);
+    settingsButton->setCheckable(true);settingsButton->setObjectName("privateSettingsButton");
+    auto* settingsPanel=new QWidget(this);auto* settingsLayout=new QVBoxLayout(settingsPanel);
+    settingsLayout->addWidget(savePrivateHistory);settingsLayout->addLayout(historyActions);settingsLayout->addWidget(privateHistoryStatus);
+    settingsPanel->hide();connect(settingsButton,&QPushButton::toggled,settingsPanel,&QWidget::setVisible);
+    contentLayout->insertWidget(3,settingsButton);contentLayout->insertWidget(4,settingsPanel);
+    auto* waiting=new QTimer(this);waiting->setInterval(1000);
+    requestElapsed.start();
+    connect(waiting,&QTimer::timeout,this,[this]{
+        if(!requestInFlight){requestElapsed.restart();return;}
+        ui->statusLabel->setText(QStringLiteral("正在查询记录、生成并校验 · 已等待 %1 秒 · 可取消；最终结果尚未返回").arg(requestElapsed.elapsed()/1000));
+    });
+    waiting->start();
     connect(privateHistory,&PrivateAssistantClient::sendRequest,this,&AiAssistantDialog::sendPrivateRequest);
     connect(privateHistory,&PrivateAssistantClient::changed,this,&AiAssistantDialog::updateUiState);
     connect(privateHistory,&PrivateAssistantClient::statusChanged,privateHistoryStatus,&QLabel::setText);
@@ -144,10 +162,10 @@ AiAssistantDialog::AiAssistantDialog(QWidget *parent)
         for (const auto& value : turns) {
             const QJsonObject turn = value.toObject();
             const QString question = turn.value("question").toString();
-            const QString answer = turn.value("answer").toString();
+            const QString answer = AssistantText::normalize(turn.value("answer").toString());
             const QString time = QDateTime::fromMSecsSinceEpoch(turn.value("ts").toInteger()).toString("MM-dd HH:mm:ss");
-            restored.append(QStringLiteral("<p>[%1] 我（历史）: %2</p>").arg(time.toHtmlEscaped(),plainHtml(question)));
-            restored.append(QStringLiteral("<p>[%1] AI（历史）:</p>%2").arg(time.toHtmlEscaped(),markdownHtml(answer)));
+            restored.append(QStringLiteral("<p>%1 [%2] 我（历史）: %3</p>").arg(AvatarStore::instance()->html(ui->historyPlainTextEdit->document(),userId),time.toHtmlEscaped(),plainHtml(question)));
+            restored.append(QStringLiteral("<p>%1 [%2] AI（历史）:</p>%3").arg(AvatarStore::instance()->html(ui->historyPlainTextEdit->document(),"@assistant"),time.toHtmlEscaped(),markdownHtml(answer)));
             if (!earlier) {
                 rememberTurn(QStringLiteral("user"),question);
                 rememberTurn(QStringLiteral("assistant"),QStringLiteral("历史私有回答（未经本轮查询校验）：")+answer);
@@ -364,7 +382,7 @@ void AiAssistantDialog::onClearClicked()
     answerDetails.clear();
     pendingTranscriptIndex = -1;
     pendingSpeaker.clear();
-    appendTranscript(QStringLiteral("系统"), QStringLiteral("已开始新对话，短期记忆已重置；服务器已保存的私有历史不会删除。取消保存不能撤回已经提交的数据。"));
+    appendTranscript(QStringLiteral("系统"), QStringLiteral("已开始新的 AI 对话。本场会议记录不受影响；不会带入上一场会议。本人已保存问答可在会议记录中查看。"));
     updateUiState();
 }
 
@@ -379,10 +397,11 @@ void AiAssistantDialog::appendTranscript(const QString &speaker, const QString &
 
 QString AiAssistantDialog::makeTranscriptLine(const QString &speaker, const QString &content, bool markdown) const
 {
-    return QStringLiteral("<p style=\"color:#a7bbd8\">[%1] %2:</p>%3<br>")
+    const QString avatar=speaker==QStringLiteral("系统")?QString():AvatarStore::instance()->html(ui->historyPlainTextEdit->document(),speaker==QStringLiteral("我")?userId:QStringLiteral("@assistant"));
+    return QStringLiteral("<p style=\"color:#a7bbd8\">%4 [%1] %2:</p>%3<br>")
         .arg(QDateTime::currentDateTime().toString(QStringLiteral("hh:mm:ss")),
              speaker.toHtmlEscaped(),
-             markdown ? markdownHtml(content.trimmed()) : plainHtml(content.trimmed()));
+             markdown ? markdownHtml(content.trimmed()) : plainHtml(content.trimmed()),avatar);
 }
 
 void AiAssistantDialog::refreshTranscriptView()
@@ -497,6 +516,7 @@ void AiAssistantDialog::updateUiState()
     restorePrivateButton->setEnabled(meetingConnected && !requestInFlight && !historyPending);
     earlierPrivateButton->setEnabled(restorePrivateButton->isEnabled() && privateHistory->hasEarlier());
     retryPrivateButton->setEnabled(meetingConnected && !requestInFlight && !privateHistory->busy() && privateHistory->unsaved());
+    retryPrivateButton->setVisible(privateHistory->unsaved()&&!privateHistory->busy());
 
     if (!assistantEnabled) {
         ui->assistantHintLabel->setText(QStringLiteral("AI 助手未启用，请检查 smartmeet.ini 的 [ai] 配置。"));
@@ -696,8 +716,10 @@ void AiAssistantDialog::displayAnswer(const QJsonObject& obj, const QString& cle
             const QString status = obj.value("answer_status").toString();
             if (status == "answered") details.status = QStringLiteral("已回答 · 引用编号已核对（不代表语义事实全部验证）");
             else if (status == "insufficient_evidence") details.status = QStringLiteral("证据不足 · 不作为确定的会议结论");
-            else if (status == "invalid_citations" || status == "invalid_response") details.status = QStringLiteral("校验失败 · 不进入记忆或自动保存");
+            else if (status == "invalid_citations" || status == "invalid_response") details.status = QStringLiteral("未完成 · 原因：%1 · 不进入记忆或自动保存").arg(obj.value("validation").toObject().value("failure_code").toString());
             else details.status = QStringLiteral("服务未提供校验状态 · 请核对来源；本次不自动保存");
+            const auto validation=obj.value("validation").toObject();
+            details.tools += QStringLiteral("<p>记录读取 %1 ms · 模型 %2 ms · 请求 %3 轮</p>").arg(validation.value("retrieval_ms").toInt()).arg(validation.value("model_ms").toInt()).arg(validation.value("model_rounds").toInt());
             QStringList coverage;
             for (const auto& value : obj.value("coverage").toArray()) {
                 const auto item = value.toObject();

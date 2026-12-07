@@ -45,7 +45,7 @@ SUMMARY_SYSTEM = '''本次任务是生成供当前会议成员共享的阶段摘
 不要把提问或建议当作决定。负责人、期限、进展、决策只有记录明确才可陈述；ASR 可疑含义说明待确认，不默默纠错。
 按 topics（讨论主题）、progress（已有进展）、decisions（明确决定）、open_questions（未决问题）分组。每组最多 3 条，每条尽量不超过 80 汉字；没有可靠依据的组使用空数组，不补造内容。
 每条 text 为简短纯文本，不放引用编号、Markdown 或链接；refs 为本轮实际非空非 gap 来源编号数组，通常 1–2 个。总正文尽量不超过 600 汉字。
-只输出 JSON：{"evidence_status":"supported 或 insufficient","summary":{"topics":[{"text":"主题","refs":["C1"]}],"progress":[],"decisions":[],"open_questions":[]}}。
+只输出有效 JSON，例如：{"evidence_status":"supported","summary":{"topics":[{"text":"主题","refs":["C1"]}],"progress":[],"decisions":[],"open_questions":[]}}。evidence_status 严格为 supported 或 insufficient 其中一个，不要把可选值说明作为字段值。
 只要已查到能形成主题或进展的可靠记录，且条目有真实来源即可 supported，不要求会议已有决定；完全没有可用内容则 insufficient 且各组为空。
 仍须遵守范围限制、缺口和截断说明，不能把局部快照冒充整场无遗漏；不要输出 analysis 或其他字段。'''
 

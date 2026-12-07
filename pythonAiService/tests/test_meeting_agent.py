@@ -58,7 +58,7 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(call.content)
             self.assertNotIn('A'*52,json.dumps(payload))
             self.assertIn('C1',payload['messages'][-2]['content'])
-            self.assertEqual(payload['tool_choice'],'auto')
+            self.assertEqual(payload['tool_choice'],'none')
             return draft()
         with self.clients(handle):
             result = await MeetingAgent(config()).run(request())

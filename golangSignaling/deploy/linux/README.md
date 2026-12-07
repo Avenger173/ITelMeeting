@@ -36,6 +36,8 @@ sudo python3 /home/user/smartmeet-deploy/install_local.py
 
 `users.user` 使用完整列的唯一约束。旧表缺失约束时，Go 启动会补建；若已有重复账号则报错停止，保留账号数据供人工处理，避免重复注册后登录结果不确定。
 
+账号头像由启动时自动创建的 `user_profiles` 保存，升级前备份整个数据库，迁移时不要遗漏该表。认证 WebSocket 支持 `profile_get`（`users` 最多8人，只返回本人或共同参会且未撤权成员）、`profile_set`（`request_id` 与 `avatar`，仅修改认证本人）。`avatar` 为 `preset:0`–`preset:5` 或 `png:<base64>`；PNG 必须96×96且解码后不超过48KiB，服务端重新编码，拒绝 URL、SVG、路径与额外身份字段。成功返回 `profiles` / `profile_saved`，失败 `profile_error`；更新广播仅发给有权查看的在线成员，不混入公开聊天或转写。
+
 ## 3. 验证与管理
 
 ```bash

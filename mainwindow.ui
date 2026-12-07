@@ -614,7 +614,7 @@ QListWidget#roomUserList::item:selected{background:#2b3850;border:1px solid #486
 QTabWidget::pane{border:1px solid #2f394d;border-radius:6px;background:#1a2230;}
 QTabBar::tab{background:#263146;color:#ced8eb;padding:5px 10px;min-width:0;border-top-left-radius:4px;border-top-right-radius:4px;}
 QTabBar::tab:selected{background:#334260;color:#f3f7ff;}
-QPlainTextEdit#roomEventLog,QPlainTextEdit#chatMessageLog{background:#111722;border:1px solid #2f394d;border-radius:6px;color:#d6deef;}
+QPlainTextEdit#roomEventLog,QTextBrowser#chatMessageLog{background:#111722;border:1px solid #2f394d;border-radius:6px;color:#d6deef;}
 QTextEdit#chatInputEdit{background:#0f1622;border:1px solid #2f394d;border-radius:6px;color:#e7eefb;padding:4px 8px;}
 QTextEdit#chatInputEdit:focus{border:1px solid #4b628c;}
 QPushButton#sendChatButton,QPushButton#askAiButton{background:#344766;color:#f3f7ff;border:1px solid #4e648c;border-radius:6px;padding:4px 12px;}
@@ -771,12 +771,9 @@ QLabel{color:#dce5f8;font-weight:600;}</string>
           <number>4</number>
          </property>
          <item>
-          <widget class="QPlainTextEdit" name="chatMessageLog">
+          <widget class="QTextBrowser" name="chatMessageLog">
            <property name="readOnly">
             <bool>true</bool>
-           </property>
-           <property name="maximumBlockCount">
-            <number>1000</number>
            </property>
            <property name="placeholderText">
             <string>消息中心：支持房间内文本聊天</string>

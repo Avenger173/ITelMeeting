@@ -275,16 +275,6 @@ QLabel#subtitleLabel {
     </widget>
    </item>
    <item>
-    <widget class="QLabel" name="promptLabel">
-     <property name="styleSheet">
-      <string notr="true">color:#90a3c1;font-size:12px;font-weight:600;padding-left:2px;</string>
-     </property>
-     <property name="text">
-      <string>提问输入</string>
-     </property>
-    </widget>
-   </item>
-   <item>
     <widget class="QTextEdit" name="promptTextEdit">
      <property name="minimumSize">
       <size>

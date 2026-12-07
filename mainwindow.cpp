@@ -1,6 +1,11 @@
 ﻿#include "mainwindow.h"
 #include "aiassistantdialog.h"
 #include "apppaths.h"
+#include "clientsession.h"
+#include "avatarstore.h"
+#include "assistanttext.h"
+#include <QTextBrowser>
+#include "meetinginvite.h"
 #include <QUuid>
 #include "aisegmentationclient.h"
 #include "rtc/rtcsession.h"
@@ -263,7 +268,7 @@ MainWindow::~MainWindow()
         delete localVision;
         localVision = nullptr;
     }
-    if(signalSocket){
+    if(signalSocket&&!workspaceManaged){
         disconnect(signalSocket, nullptr, this, nullptr);
         signalSocket->close();
         delete signalSocket;
@@ -280,6 +285,7 @@ MainWindow::~MainWindow()
 //窗口关闭事件：统一触发停会收尾
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if(workspaceManaged){on_stopMeetingButton_clicked();hide();emit workspaceLeft();event->accept();return;}
     if (shuttingDown) {
         event->accept();
         return;
@@ -585,6 +591,7 @@ void MainWindow::updatePrimaryActionTexts()
         ui->startReceiveButton->setToolTip(signalConnected
                                                ? QStringLiteral("断开信令连接")
                                                : QStringLiteral("连接信令服务器"));
+        if(workspaceManaged){ui->startReceiveButton->setText(workspaceWantsMeeting?QStringLiteral("离开会议"):QStringLiteral("尚未入会"));ui->startReceiveButton->setToolTip(QStringLiteral("离开本场会议，不退出软件账号"));}
     }
     if (ui->logoutButton) {
         ui->logoutButton->setText(compact ? QStringLiteral("退出") : QStringLiteral("退出登录"));
@@ -592,6 +599,7 @@ void MainWindow::updatePrimaryActionTexts()
     }
     if (ui->startMeetingButton) {
         ui->startMeetingButton->setText(compact ? QStringLiteral("开始") : QStringLiteral("开始会议"));
+        if(workspaceManaged)ui->startMeetingButton->setText(QStringLiteral("开启音视频"));
         ui->startMeetingButton->setToolTip(QStringLiteral("启动采集、编码与推流"));
     }
     if (ui->stopMeetingButton) {
@@ -709,6 +717,7 @@ void MainWindow::applyResponsiveLayout()
 // 开始会议主流程：启动采集、编码、推流并同步状态
 void MainWindow::on_startMeetingButton_clicked()
 {
+    if(workspaceManaged&&(!workspaceWantsMeeting||workspaceJoining)){emit workspaceStatus(QStringLiteral("请先在首页加入会议。"));return;}
     if (rtcEnabled && (!signalAuthed || !memberStates.contains(selfStream))) {
         appendRoomEvent("请先登录并加入房间，再开始音视频");
         return;
@@ -1003,7 +1012,7 @@ void MainWindow::on_stopMeetingButton_clicked()
     stopMeetingInProgress = true;
     finishRecording(false);
 
-    if (meetingStopped && !signalConnected && !videoWorker && !audioWorker) {
+    if (meetingStopped && (workspaceManaged?!workspaceWantsMeeting:!signalConnected) && !videoWorker && !audioWorker) {
         qDebug() << "[Mainwindow] 会议已停止（重复调用忽略）";
         stopMeetingInProgress = false;
         return;
@@ -1099,13 +1108,14 @@ void MainWindow::on_stopMeetingButton_clicked()
     qInfo() << "[Mainwindow] stop videoThread done";
     videoWorker = nullptr;
     //断开信令连接
-    if (signalSocket) {
+    if (signalSocket && !workspaceManaged) {
         disconnect(signalSocket, nullptr, this, nullptr);
         sendSignalLeave();
         signalSocket->close();
         appendRoomEvent("已断开信令");
     }
-    signalConnected = false;
+    if(workspaceManaged){if(workspaceWantsMeeting)sendSignalLeave();workspaceWantsMeeting=false;workspaceJoining=false;if(meetingChat)meetingChat->disconnect();if(meetingTranscript)meetingTranscript->disconnect();if(sharedRecorder)sharedRecorder->setContext(false,{}, {},{});if(aiAssistantDialog)aiAssistantDialog->setMeetingContext(false,{});}
+    signalConnected = workspaceManaged&&workspaceSession&&workspaceSession->ready();
     if (signalStateLabel) signalStateLabel->setText("信令: 未连接");
     //重置会议状态
     memberStates.clear();
@@ -2298,6 +2308,7 @@ void MainWindow::syncLoginOverlayGeometry()
 // 显示或隐藏登录遮罩并更新提示
 void MainWindow::showLoginOverlay(bool show, const QString &hint)
 {
+    if(workspaceManaged){if(loginOverlay)loginOverlay->hide();if(show&&!hint.isEmpty())emit workspaceStatus(hint);return;}
     if (!loginOverlay) {
         setupLoginUi();
     }
@@ -2362,6 +2373,7 @@ void MainWindow::triggerLoginAction(bool registerFirst)
 // 退出登录：断开信令并清理登录态
 void MainWindow::on_logoutButton_clicked()
 {
+    if(workspaceManaged){emit workspaceLogoutRequested();return;}
     if (rtcEnabled) on_stopMeetingButton_clicked();
     appendRoomEvent("手动退出登录");
     manualSignalDisconnect = true;
@@ -2400,6 +2412,7 @@ void MainWindow::on_logoutButton_clicked()
 // 校验并补齐信令登录所需凭据
 bool MainWindow::ensureSignalCredential()
 {
+    if(workspaceManaged)return workspaceSession&&workspaceSession->ready();
     if (loginUser.isEmpty() && loginUserEdit) {
         loginUser = loginUserEdit->text().trimmed();
     }
@@ -2502,6 +2515,7 @@ void MainWindow::on_startRecordButton_clicked()
     }
 
     recordingFilePath = filename;
+    recordingArchiveUser=loginUser;recordingArchiveSession=meetingChat?meetingChat->session():QString();
     prefs.setValue("recording/last_directory", selected.absolutePath());
     camRecording = true;
     isRecording = true;
@@ -2514,6 +2528,42 @@ void MainWindow::on_stopRecordButton_clicked()
     finishRecording(true);
 }
 
+void MainWindow::bindWorkspace(ClientSession* session)
+{
+    if(workspaceSession==session)return;
+    workspaceManaged=true;workspaceSession=session;signalSocket=session->transport();signalUrl=session->endpoint();
+    meetingStopped=true;manualSignalDisconnect=true;
+    if(loginOverlay)loginOverlay->hide();
+    connect(session,&ClientSession::message,this,[this](const QJsonObject& value){onSignalTextMessage(QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact)));});
+    auto sync=[this]{
+        if(!workspaceSession->ready()){if(signalConnected)onSignalDisconnected();return;}
+        signalConnected=signalAuthed=true;manualSignalDisconnect=!workspaceWantsMeeting;
+        if(signalStateLabel)signalStateLabel->setText(QStringLiteral("信令: 在线"));
+        loginUser=userId=workspaceSession->user();loginPassword.clear();
+        if(loginUserEdit)loginUserEdit->setText(loginUser);
+        if(workspaceWantsMeeting){workspaceJoining=true;workspaceJoinMode.clear();sendSignalJoin();}
+        updateMeetingHeaderUi();updatePrimaryActionTexts();
+    };
+    connect(session,&ClientSession::stateChanged,this,sync);sync();
+}
+
+void MainWindow::joinWorkspaceRoom(const QString& room,bool create)
+{
+    if(!workspaceSession||!workspaceSession->ready()||!MeetingInvite::validRoom(room))return;
+    if(workspaceWantsMeeting&&roomId==room){show();raise();activateWindow();return;}
+    if(workspaceWantsMeeting)on_stopMeetingButton_clicked();
+    roomId=room;loginUser=userId=workspaceSession->user();selfStream=roomId+"_"+userId;
+    if(loginRoomEdit)loginRoomEdit->setText(room);
+    workspaceJoinMode=create?QStringLiteral("create"):QStringLiteral("join");
+    workspaceWantsMeeting=workspaceJoining=true;meetingStopped=false;shuttingDown=false;manualSignalDisconnect=false;
+    sendSignalJoin();
+}
+
+void MainWindow::sendArchiveRequest(const QJsonObject& request)
+{
+    if(archiveConnectionReady()&&signalSocket)signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
+}
+
 void MainWindow::finishRecording(bool showSavedDialog)
 {
     camRecording = false;
@@ -2523,6 +2573,8 @@ void MainWindow::finishRecording(bool showSavedDialog)
     const QString filename = recordingFilePath;
     recordingFilePath.clear();
     if (filename.isEmpty()) return;
+    emit recordingArchived(recordingArchiveUser,recordingArchiveSession,filename);
+    recordingArchiveUser.clear();recordingArchiveSession.clear();
     appendRoomEvent(QString("录制已保存：%1").arg(QDir::toNativeSeparators(filename)));
     if (!showSavedDialog || shuttingDown) return;
 
@@ -2844,6 +2896,7 @@ void MainWindow::openSignalConnection()
 // 连接信令按钮逻辑：连接或手动断开
 void MainWindow::on_startReceiveButton_clicked()
 {
+    if(workspaceManaged){if(workspaceWantsMeeting){on_stopMeetingButton_clicked();hide();emit workspaceLeft();}else emit workspaceStatus(QStringLiteral("请在首页填写会议码后加入会议。"));return;}
     const bool connectedOrConnecting =
         signalSocket && (signalSocket->state() == QAbstractSocket::ConnectedState
                          || signalSocket->state() == QAbstractSocket::ConnectingState);
@@ -2888,7 +2941,8 @@ void MainWindow::setupSignalUi()
     roomCountLabel = findChild<QLabel*>("roomCountLabel");
     roomUserList = findChild<QListWidget*>("roomUserList");
     roomEventLog = findChild<QPlainTextEdit*>("roomEventLog");
-    chatMessageLog=findChild<QPlainTextEdit*>("chatMessageLog");
+    chatMessageLog=findChild<QTextBrowser*>("chatMessageLog");
+    if(chatMessageLog){chatMessageLog->setDocument(new AssistantDocument(chatMessageLog));chatMessageLog->setOpenLinks(false);chatMessageLog->setOpenExternalLinks(false);chatMessageLog->document()->setMaximumBlockCount(1000);}
     chatInputEdit=findChild<QTextEdit*>("chatInputEdit");
     sendChatButton=findChild<QPushButton*>("sendChatButton");
     askAiButton=findChild<QPushButton*>("askAiButton");
@@ -2986,7 +3040,7 @@ void MainWindow::setupSignalUi()
 
     // M3: 聊天输入区初始化（优先使用 chatTab；兼容旧 UI 时回退到 eventTab）。
     if (!chatMessageLog) {
-        chatMessageLog = roomEventLog;
+        if(auto* chatTab=findChild<QWidget*>("chatTab")){chatMessageLog=new QTextBrowser(chatTab);chatMessageLog->setObjectName("chatMessageLog");chatMessageLog->setDocument(new AssistantDocument(chatMessageLog));chatMessageLog->setOpenLinks(false);if(chatTab->layout())chatTab->layout()->addWidget(chatMessageLog);}
     }
     if (!chatInputEdit || !sendChatButton || !askAiButton) {
         QWidget *chatTab = findChild<QWidget*>("chatTab");
@@ -3048,7 +3102,7 @@ void MainWindow::setupSignalUi()
     }
     if (!meetingChat) {
         meetingChat = new MeetingChatClient(this);
-        if (chatMessageLog && chatMessageLog != roomEventLog) {
+        if (chatMessageLog) {
             if (auto* layout = qobject_cast<QVBoxLayout*>(chatMessageLog->parentWidget()->layout())) {
                 auto* historyRow = new QHBoxLayout;
                 chatHistoryStatus = new QLabel(QStringLiteral("入会后自动同步本场记录"),chatMessageLog->parentWidget());
@@ -3073,7 +3127,7 @@ void MainWindow::setupSignalUi()
         connect(meetingChat,&MeetingChatClient::sessionChanged,this,[this]{
             seenChatMsgIds.clear();
             pendingChatMessages.clear();
-            if (chatMessageLog && chatMessageLog != roomEventLog) chatMessageLog->clear();
+            if (chatMessageLog) chatMessageLog->clear();
         });
         connect(meetingChat,&MeetingChatClient::messageReady,this,[this](const QJsonObject& message){
             const QString stream = message.value("stream").toString();
@@ -3103,12 +3157,12 @@ void MainWindow::setupSignalUi()
             row->addWidget(transcriptHistoryStatus,1);
             row->addWidget(sync);
             layout->addLayout(row);
-            transcriptLog = new QPlainTextEdit(page);
+            transcriptLog = new QTextBrowser(page);
             transcriptLog->setObjectName("transcriptLog");
             transcriptLog->setReadOnly(true);
-            transcriptLog->setMaximumBlockCount(1000);
+            transcriptLog->setDocument(new AssistantDocument(transcriptLog));transcriptLog->setOpenLinks(false);transcriptLog->setOpenExternalLinks(false);transcriptLog->document()->setMaximumBlockCount(1000);
             transcriptLog->setPlaceholderText(QStringLiteral("尚无转写。开启前的发言不会补录；本页与聊天、私人 AI 问答分开。"));
-            transcriptLog->setStyleSheet("QPlainTextEdit{background:#101722;color:#e2edff;border:1px solid #344766;border-radius:5px;padding:6px;} QScrollBar:vertical{background:#1f2b40;width:12px;} QScrollBar::handle:vertical{background:#7188ae;min-height:28px;border-radius:4px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}");
+            transcriptLog->setStyleSheet("QTextBrowser{background:#101722;color:#e2edff;border:1px solid #344766;border-radius:5px;padding:6px;} QScrollBar:vertical{background:#1f2b40;width:12px;} QScrollBar::handle:vertical{background:#7188ae;min-height:28px;border-radius:4px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}");
             layout->addWidget(transcriptLog,1);
             tabs->addTab(page,QStringLiteral("转写"));
             connect(sync,&QToolButton::clicked,meetingTranscript,&MeetingChatClient::synchronize);
@@ -3122,11 +3176,12 @@ void MainWindow::setupSignalUi()
             if (!transcriptLog) return;
             const QString stamp = QDateTime::fromMSecsSinceEpoch(record.value("start_ms").toVariant().toLongLong()).toString("HH:mm:ss");
             const QString kind = record.value("kind").toString() == "gap" ? QStringLiteral("缺口") : QStringLiteral("转写");
-            transcriptLog->appendPlainText(QStringLiteral("[%1] %2 · %3\n%4\n").arg(stamp,record.value("user").toString(),kind,record.value("content").toString()));
+            const QString identity=record.value("user").toString();transcriptLog->append(QStringLiteral("<p>%1 <b>%2</b> · %3 · %4</p><p>%5</p>").arg(AvatarStore::instance()->html(transcriptLog->document(),identity),identity.toHtmlEscaped(),stamp,kind,record.value("content").toString().toHtmlEscaped().replace('\n',"<br>")));
         });
     }
     connect(roomUserList, &QListWidget::itemDoubleClicked, this, &MainWindow::onRoomUserDoubleClicked, Qt::UniqueConnection);
     connect(roomUserList, &QListWidget::customContextMenuRequested, this, &MainWindow::onRoomListContextMenu, Qt::UniqueConnection);
+    connect(AvatarStore::instance(),&AvatarStore::changed,roomUserList,[this](const QString& user){for(int index=0;index<roomUserList->count();++index){auto* item=roomUserList->item(index);const auto member=memberStates.value(item->data(Qt::UserRole).toString());if(user.isEmpty()||member.user==user)item->setIcon(AvatarStore::instance()->icon(member.user));}for(auto& tile:remoteTiles){const auto member=memberStates.value(tile.stream);if(tile.avatarLabel&&!tile.stream.isEmpty()&&(user.isEmpty()||member.user==user)){auto picture=QPixmap::fromImage(AvatarStore::instance()->image(member.user,48));picture.setDevicePixelRatio(2);tile.avatarLabel->setPixmap(picture);}}});
 }
 
 // 初始化底部菜单（美颜、更多、自控动作）
@@ -3696,12 +3751,14 @@ void MainWindow::setupRemoteGridUi()
         tile.cornerBadge->hide();
 
         tile.nameLabel = new QLabel("", tile.frame);
-        tile.nameLabel->setStyleSheet("QLabel{color:#f0f0f0;font-weight:600;}");
+        tile.nameLabel->setTextFormat(Qt::PlainText);
+        tile.avatarLabel = new QLabel(tile.frame);tile.avatarLabel->setFixedSize(24,24);tile.avatarLabel->setStyleSheet("QLabel{border:none;background:transparent;}");
+        tile.nameLabel->setStyleSheet("QLabel{color:#f0f0f0;font-weight:600;border:none;background:transparent;}");
         tile.stateLabel = new QLabel("", tile.frame);
-        tile.stateLabel->setStyleSheet("QLabel{color:#a0a0a0;}");
+        tile.stateLabel->setStyleSheet("QLabel{color:#a0a0a0;border:none;background:transparent;}");
 
         vbox->addWidget(tile.videoLabel, 1);
-        vbox->addWidget(tile.nameLabel);
+        auto* identityRow=new QHBoxLayout;identityRow->setSpacing(8);identityRow->addWidget(tile.avatarLabel);identityRow->addWidget(tile.nameLabel,1);vbox->addLayout(identityRow);
         vbox->addWidget(tile.stateLabel);
         remoteGridLayout->addWidget(tile.frame, i / kTileColumns, i % kTileColumns);
 
@@ -3822,6 +3879,7 @@ void MainWindow::refreshRemoteTiles()
             tile.videoLabel->setPixmap(QPixmap());
             tile.videoLabel->setText("空席位");
             tile.nameLabel->clear();
+            tile.avatarLabel->clear();
             tile.stateLabel->clear();
             if (tile.cornerBadge) tile.cornerBadge->hide();
             tile.frame->setStyleSheet("QFrame{background:#101010;border:1px solid #4a4a4a;border-radius:6px;}");
@@ -3833,10 +3891,11 @@ void MainWindow::refreshRemoteTiles()
         tile.stream = stream;
         streamToTile.insert(stream, i);
 
-        QString name = stream;
+        QString name = st.user.isEmpty()?stream:st.user;
         if (st.host) name += " [主持人]";
         else if (st.cohost) name += " [联席主持人]";
         tile.nameLabel->setText(name);
+        auto portrait=QPixmap::fromImage(AvatarStore::instance()->image(st.user,48));portrait.setDevicePixelRatio(2);tile.avatarLabel->setPixmap(portrait);
 
         QStringList flags;
         if (!st.pub) flags << "未推流";
@@ -4001,10 +4060,10 @@ void MainWindow::appendRoomEvent(const QString &text)
     if (roomEventLog) {
         roomEventLog->appendPlainText(msg);
     }
-    if (chatMessageLog && chatMessageLog != roomEventLog) {
+    if (chatMessageLog) {
         const QString chatLine = QString("[%1] 系统: %2")
                                      .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), text);
-        chatMessageLog->appendPlainText(chatLine);
+        chatMessageLog->append(QStringLiteral("<p style='color:#9eafc8'>%1</p>").arg(chatLine.toHtmlEscaped()));
     }
     qInfo() << msg;
 }
@@ -4058,53 +4117,23 @@ void MainWindow::refreshRoomUserList()
         return a < b;
     });
 
-    auto makeStateIcon = [](const MemberState &st) -> QIcon {
-        QPixmap pm(66, 18);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-
-        auto drawChip = [&p](int x, const QColor &bg, const QString &txt) {
-            QRect r(x, 1, 20, 16);
-            p.setPen(Qt::NoPen);
-            p.setBrush(bg);
-            p.drawRoundedRect(r, 7, 7);
-            p.setPen(Qt::white);
-            QFont f = p.font();
-            f.setPointSize(8);
-            f.setBold(true);
-            p.setFont(f);
-            p.drawText(r, Qt::AlignCenter, txt);
-        };
-
-        drawChip(0,  st.pub   ? QColor("#2f9e44") : QColor("#6c757d"), "P");
-        drawChip(23, st.audio ? QColor("#2f9e44") : QColor("#c92a2a"), "M");
-        drawChip(46, st.video ? QColor("#2f9e44") : QColor("#c92a2a"), "V");
-
-        if (st.host || st.cohost) {
-            const QColor roleColor = st.host ? QColor("#ffd43b") : QColor("#4dabf7");
-            p.setPen(QPen(roleColor, 2));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRect(0, 0, 65, 17), 8, 8);
-        }
-        return QIcon(pm);
-    };
-
     roomUserList->blockSignals(true);
     roomUserList->clear();
-    roomUserList->setIconSize(QSize(66, 18));
+    roomUserList->setIconSize(QSize(32,32));
     for (const QString &stream : streams) {
         const MemberState st = memberStates.value(stream);
-        QString text = stream;
+        QString text = st.user.isEmpty()?stream:st.user;
         if (st.host) text += "  ·  主持人";
         else if (st.cohost) text += "  ·  联席主持人";
         else text += "  ·  成员";
         if (!st.pub) text += "  ·  未推流";
+        if (!st.audio) text += QStringLiteral(" · 已静音");
+        if (!st.video) text += QStringLiteral(" · 摄像头关闭");
         if(st.share) text+="  .  共享中";
 
         auto *item = new QListWidgetItem(text, roomUserList);
         item->setData(Qt::UserRole, stream);
-        item->setIcon(makeStateIcon(st));
+        item->setIcon(AvatarStore::instance()->icon(st.user));item->setSizeHint(QSize(0,44));
         const QString roleText = st.host ? "主持人" : (st.cohost ? "联席主持人" : "成员");
         item->setToolTip(QString("角色: %1\n推流: %2\n麦克风: %3\n摄像头: %4\n共享: %5")
                              .arg(roleText)
@@ -4144,6 +4173,7 @@ void MainWindow::sendSignalJoin()
 
     QJsonObject obj;
     obj["type"] = "join";
+    if(workspaceManaged)obj["mode"]=workspaceJoinMode;
     obj["room"] = roomId;
     obj["user"] = userId;
     obj["stream"] = selfStream;
@@ -4326,7 +4356,8 @@ void MainWindow::appendChatMessage(const QString &fromStream, const QString &con
     const QString line=QString("[%1] %2: %3").arg(timeText,who,content);
 
     if(chatMessageLog){
-        chatMessageLog->appendPlainText(line);
+        QString identity=memberStates.value(fromStream).user;if(identity.isEmpty())identity=isSelf?loginUser:fromStream.startsWith(roomId+"_")?fromStream.mid(roomId.size()+1):fromStream;
+        chatMessageLog->append(QStringLiteral("<p>%1 <b>%2</b> · %3</p><p>%4</p>").arg(AvatarStore::instance()->html(chatMessageLog->document(),identity),isSelf?QStringLiteral("我 · ")+identity.toHtmlEscaped():identity.toHtmlEscaped(),timeText,content.toHtmlEscaped().replace('\n',"<br>")));
     }
     qInfo()<<"[chat]"<<line;
 }
@@ -4387,6 +4418,7 @@ void MainWindow::showAiAssistantDialog(const QString &prompt, bool autoSubmit)
                 aiAssistantDialog->receivePrivateMessage(failure);
             }
         });
+        connect(aiAssistantDialog,&AiAssistantDialog::openArchiveRequested,this,&MainWindow::showArchiveRequested);
         connect(aiAssistantDialog,&AiAssistantDialog::requestSharedDocument,this,[this](const QJsonObject& request){
             if (!shuttingDown && signalSocket && signalConnected && signalAuthed && memberStates.contains(selfStream)) signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
             else if (aiAssistantDialog) {
@@ -4478,7 +4510,7 @@ void MainWindow::onSignalDisconnected()
     whiteboardMouseDown=false;
     clearWhiteboard(false);
 
-    if (!manualSignalDisconnect && !meetingStopped && !shuttingDown) {
+    if (!workspaceManaged && !manualSignalDisconnect && !meetingStopped && !shuttingDown) {
         scheduleSignalReconnect("检测到信令断开");
     }
     updateMeetingStatsUi();
@@ -4493,6 +4525,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
     const QJsonObject obj = doc.object();
     const QString type = obj.value("type").toString();
+    if(type.startsWith("archive_")||type=="ai_summary"||type=="ai_error"||type.startsWith("meeting_summary")||type.startsWith("meeting_minutes"))emit archiveMessage(obj);
     if (type == "ai_answer" || type == "ai_error" || type == "ai_summary") {
         if (aiAssistantDialog) aiAssistantDialog->receiveServerAnswer(obj);
         return;
@@ -4505,6 +4538,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         if (aiAssistantDialog) aiAssistantDialog->receivePrivateMessage(obj);
         return;
     }
+    if(type.startsWith("archive_"))return;
     if (type.startsWith("meeting_summary_") || type.startsWith("meeting_minutes")) {
         if (aiAssistantDialog) aiAssistantDialog->receiveSummaryMessage(obj);
         return;
@@ -4519,6 +4553,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         return;
     }
     if (type == "join_error") {
+        if(workspaceManaged){workspaceJoining=false;workspaceWantsMeeting=false;emit workspaceStatus(obj.value("msg").toString(QStringLiteral("入会失败")));return;}
         const QString detail = obj.value("msg").toString("入会失败");
         appendRoomEvent(detail);
         showLoginOverlay(true, detail);
@@ -4675,6 +4710,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         }
     }
     if (type == "members") {
+        if(workspaceManaged&&!workspaceWantsMeeting)return;
         const QString room = obj.value("room").toString();
         if (!roomId.isEmpty() && room != roomId) return;
 
@@ -4716,6 +4752,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         }
 
         memberStates = newStates;
+        if(workspaceManaged&&workspaceJoining&&memberStates.contains(selfStream)){workspaceJoining=false;workspaceJoinMode=QStringLiteral("join");emit workspaceJoined(roomId);}
         const QString recorderState = obj.value("recorder_state").toString(QStringLiteral("off"));
         if (sharedRecorderState != recorderState) {
             sharedRecorderState = recorderState;

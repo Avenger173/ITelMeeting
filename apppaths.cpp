@@ -37,3 +37,14 @@ QString AppPaths::recordingsDirectory(QString* error)
     const QString previous = preferences.value("recording/last_directory").toString().trimmed();
     return QDir::cleanPath(QDir::isAbsolutePath(previous) && QDir(previous).exists() ? previous : fallback);
 }
+
+QString AppPaths::signalUrl()
+{
+    QSettings settings(configFile(),QSettings::IniFormat);
+    const QString configuredProfile=settings.value("network/active_profile","local").toString().trimmed();
+    const QString environmentProfile=qEnvironmentVariable("SMARTMEET_PROFILE").trimmed();
+    const QString profile=!environmentProfile.isEmpty()?environmentProfile:configuredProfile.isEmpty()?QStringLiteral("local"):configuredProfile;
+    const QString configured=settings.value("profile."+profile+"/signal_url",settings.value("network/signal_url","ws://127.0.0.1:9001")).toString().trimmed();
+    const QString environment=qEnvironmentVariable("SMARTMEET_SIGNAL_URL").trimmed();
+    return environment.isEmpty()?configured:environment;
+}

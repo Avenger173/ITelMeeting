@@ -18,7 +18,9 @@ type meetingChatStore interface {
 
 type meetingSession struct {
 	storage.MeetingSession
-	mu sync.Mutex
+	mu       sync.Mutex
+	Owner    string
+	Archived bool
 }
 
 type chatHistoryRequest struct {

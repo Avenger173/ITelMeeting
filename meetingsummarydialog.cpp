@@ -17,18 +17,18 @@
 
 MeetingSummaryDialog::MeetingSummaryDialog(QWidget* parent) : QDialog(parent)
 {
-    setWindowTitle(QStringLiteral("共享阶段摘要"));
+    setWindowTitle(QStringLiteral("会议总结与纪要"));
     setModal(false);
     resize(980,700);
     setMinimumSize(760,540);
     setStyleSheet(QStringLiteral("QDialog { background:#0b1220; } QLabel,QCheckBox { color:#d8e1ef; } QTextBrowser,QListWidget { background:#111a2b; color:#edf2fb; border:1px solid #31425e; border-radius:8px; padding:10px; selection-background-color:#375a9e; } QPushButton { color:#edf2fb; background:#16233a; border:1px solid #395178; border-radius:8px; min-height:32px; padding:0 12px; } QPushButton:disabled { color:#72829d; } QScrollBar:vertical { background:#0c1320; width:12px; } QScrollBar::handle:vertical { background:#6e86ad; min-height:30px; }"));
     auto* layout = new QVBoxLayout(this);
-    auto* hint = new QLabel(QStringLiteral("供本场成员共享回顾的 AI 草稿，需人工核对；不含私人问答，不代表正式会议结论。主持人/联席按需生成，其他成员只读。"),this);
+    auto* hint = new QLabel(QStringLiteral("会议总结是共享草稿，需人工核对；不含私人问答。会中由主持人/联席生成，会后由原发起人维护；其他参与者可查看。"),this);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     auto* actions = new QHBoxLayout;
     refreshButton = new QPushButton(QStringLiteral("刷新已保存摘要"),this);
-    generateButton = new QPushButton(QStringLiteral("生成新的阶段摘要"),this);
+    generateButton = new QPushButton(QStringLiteral("生成/更新会议总结"),this);
     minutesButton = new QPushButton(QStringLiteral("会议纪要"),this);
     minutesButton->setObjectName("summaryMinutesButton");
     refreshButton->setObjectName("summaryRefreshButton");
@@ -228,7 +228,7 @@ void MeetingSummaryDialog::render()
     const int row = versions->currentRow();
     if (row < 0 || row >= records.size()) { content->clear(); return; }
     const auto record = records[row].toObject();
-    QString html = QStringLiteral("<h2>AI 阶段摘要 · 待核对</h2><p>按生成时各来源的本场公开记录快照整理；生成期间新增消息可能不在其中。不含私人问答，也不保证所有语音已收录或识别正确。</p>");
+    QString html = QStringLiteral("<h2>AI 会议总结 · 待核对</h2><p>按生成时各来源的本场公开记录快照整理；生成期间新增消息可能不在其中。不含私人问答，也不保证所有语音已收录或识别正确。</p>");
     for (const auto& value : record.value("coverage").toArray()) {
         const auto coverage = value.toObject();
         html += QStringLiteral("<p style='color:#e8c788'>%1：已读 %2 / 快照 %3 条%4；正文截断 %5 条，已读缺口 %6 条</p>").arg(coverage.value("source").toString() == "chat" ? QStringLiteral("聊天") : QStringLiteral("转写")).arg(coverage.value("read_records").toInteger()).arg(coverage.value("through_seq").toInteger()).arg(coverage.value("text_complete").toBool() ? QStringLiteral("（库内记录已覆盖）") : QStringLiteral("（仅部分覆盖，不代表整场）")).arg(coverage.value("truncated_records").toInteger()).arg(coverage.value("gap_records").toInteger());

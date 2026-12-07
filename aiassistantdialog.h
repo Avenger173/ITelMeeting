@@ -9,6 +9,7 @@
 #include <QNetworkReply>
 #include <QJsonObject>
 #include <QHash>
+#include <QElapsedTimer>
 #include "privateassistantclient.h"
 
 class QCheckBox;
@@ -45,6 +46,7 @@ public:
     void receivePrivateMessage(const QJsonObject& response);
     void setServerManaged(bool enabled);
     void receiveServerAnswer(const QJsonObject& response);
+    void openStageSummary();
 
 signals:
     void requestMeetingAccess(const QString& requestId);
@@ -52,6 +54,7 @@ signals:
     void sendPrivateRequest(const QJsonObject& request);
     void requestServerAnswer(const QJsonObject& request);
     void requestSharedDocument(const QJsonObject& request);
+    void openArchiveRequested();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -81,7 +84,6 @@ private:
     void cancelCurrent();
     void displayAnswer(const QJsonObject& response, const QString& prompt);
     QString renderAnswerDetails(const QString& identity) const;
-    void openStageSummary();
     void generateStageSummary();
 
 private:
@@ -92,6 +94,7 @@ private:
     QString assistantName = QStringLiteral("AI助手");
     int timeoutMs = 600000;
     bool requestInFlight = false;
+    QElapsedTimer requestElapsed;
     int historyMessageLimit = 8;
 
     QString activeProfile;

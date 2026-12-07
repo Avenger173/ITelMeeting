@@ -19,6 +19,7 @@ import (
 )
 
 type Hub struct {
+	profileStore    profileRepository
 	ai              config.AIConfig
 	aiJobs          map[*Client]*aiJob
 	aiWindows       map[string]aiWindow
@@ -67,8 +68,12 @@ func NewHub(store *storage.Store, rtcOptions ...config.RTCConfig) *Hub {
 		roomKicks:          make(map[string]map[string]*kickState),
 	}
 	if store != nil {
+		hub.profileStore = store
 		hub.privateStore = store
 		hub.summaryStore = store
+		if err := store.InterruptArchives(); err != nil {
+			log.Printf("[Archive] startup state update failed")
+		}
 		hub.minutesStore = store
 		hub.chatStore = store
 		hub.transcriptStore = store
@@ -211,6 +216,8 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 	}
 
 	switch base.Type {
+	case "profile_get", "profile_set":
+		h.handleProfile(c, raw)
 	case "ai_request":
 		h.handleAIRequest(c, raw)
 	case "assistant_private_save", "assistant_private_history":
@@ -286,6 +293,8 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 		h.handleChatHistory(c, msg)
 	case "meeting_summary_history":
 		h.handleSummaryHistory(c, raw)
+	case "archive_list", "archive_detail":
+		h.handleArchive(c, raw)
 	case "meeting_minutes_read", "meeting_minutes_save":
 		h.handleMinutes(c, raw)
 	case "transcript_history":
@@ -457,6 +466,21 @@ func (h *Hub) handleJoin(c *Client, msg joinMessage) {
 		h.broadcastMembers(room)
 		return
 	}
+	if msg.Mode != "" && msg.Mode != "create" && msg.Mode != "join" {
+		h.mu.Unlock()
+		_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "bad_args", Msg: "入会方式无效"})
+		return
+	}
+	if msg.Mode == "create" && h.roomMeetings[room] != nil {
+		h.mu.Unlock()
+		_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "room_exists", Msg: "会议码已被使用，请更换会议码或选择加入会议"})
+		return
+	}
+	if msg.Mode == "join" && h.roomMeetings[room] == nil {
+		h.mu.Unlock()
+		_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "room_not_found", Msg: "会议尚未创建或已经结束，请确认会议码"})
+		return
+	}
 	for peer := range h.clients {
 		if peer == c || peer.info == nil {
 			continue
@@ -470,9 +494,10 @@ func (h *Hub) handleJoin(c *Client, msg joinMessage) {
 	previousRoom := h.removeClientFromRoomLocked(c)
 	c.info = info
 	if h.roomMeetings[room] == nil {
-		h.roomMeetings[room] = &meetingSession{MeetingSession: storage.MeetingSession{ID: rand.Text(), Room: room, StartedMS: nowMs()}}
+		h.roomMeetings[room] = &meetingSession{MeetingSession: storage.MeetingSession{ID: rand.Text(), Room: room, StartedMS: nowMs()}, Owner: info.User}
 	}
 	c.meeting = h.roomMeetings[room]
+	joinedMeeting := c.meeting
 	if _, ok := h.roomHostStream[room]; !ok {
 		h.roomHostStream[room] = stream
 	}
@@ -480,6 +505,16 @@ func (h *Hub) handleJoin(c *Client, msg joinMessage) {
 
 	if previousRoom != "" && previousRoom != room {
 		h.broadcastMembers(previousRoom)
+	}
+	if h.store != nil {
+		joinedMeeting.mu.Lock()
+		err := h.store.Attendance(joinedMeeting.MeetingSession, info.User, joinedMeeting.Owner, false)
+		joinedMeeting.mu.Unlock()
+		if err != nil {
+			h.detachClientRoom(c, "archive_unavailable")
+			_ = c.sendJSON(rtcErrorMessage{Type: "join_error", Code: "storage_unavailable", Msg: "入会记录保存失败，请稍后重试"})
+			return
+		}
 	}
 
 	if h.store != nil {
@@ -702,6 +737,15 @@ func (h *Hub) removeClientFromRoomLocked(c *Client) string {
 	}
 	if !roomOccupied {
 		h.stopRecorderLocked(leaving.Room)
+		if meeting := h.roomMeetings[leaving.Room]; meeting != nil && h.store != nil {
+			go func() {
+				meeting.mu.Lock()
+				defer meeting.mu.Unlock()
+				if h.store.Attendance(meeting.MeetingSession, "", meeting.Owner, true) != nil {
+					log.Printf("[Archive] meeting close persistence failed")
+				}
+			}()
+		}
 		delete(h.roomMeetings, leaving.Room)
 	}
 

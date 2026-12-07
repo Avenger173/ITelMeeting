@@ -1,5 +1,21 @@
 # 个人会议助手检查
 
+## 会议档案与问答收口
+
+工作台修订回归：Python 31 项、Qt 26 项、Go race/vet、真实 MySQL 通过。软件账号一次认证、未入会读取档案、局域网绕过失效代理、重新打开空档案列表刷新、邀请严格解析和正文转义格式均有自动检查。真实 UI 流程验证启动登录、自定会议码、首页/会议并存、关会不登出、重新建会后 RTC 重连、命令行邀请转交及正常退出；不自动启用采集，也不调用收费模型。运行见 [工作台检查](../workbench/README.md)，多人真实音视频和实际回答仍需人工验收。
+
+2026-12-06：Python 30 项、Qt 24 项、Go race/vet 和双 Debug 构建通过。新增真实 MySQL 检查：静默成员、同时间游标分页、撤销、跨场隔离、同一用户本场多段私有对话均可读且不跨账号。首页读档案不自动填入助手记忆；Qt 包含真实独立登录及连接退出检查。
+
+```powershell
+.\pythonMeetingService\.venv\Scripts\python.exe -X utf8 .\experiments\meeting_agent\check_archives.py --live-llm
+```
+
+使用两个收费合成请求，检查即时回顾、会后生成总结、同房间新场次隔离、无发言成员、私人问答隔离、未参会者拒绝及会后纪要保存；本地联调通过。`verify_archive_database.py --room archive_smoke_<随机值>` 仅核对并清理该次测试。四议题分析另按下方原检查通过，不是所有真实音频理解质量的证明。
+
+新增认证 WebSocket：`archive_list`（`before` 时间 + `before_session` 场次双游标，25 条/页）及 `archive_detail`（`session_id`，`section=overview/chat/transcript/documents/private`；公开记录 `after`，本人私有问答 `before`）。服务端从认证状态取用户；未参与/已撤销不给读。档案的 private 默认跨本场全部个人线程分页，不与会中“恢复最近一段对话”混淆。
+
+总结历史、纪要读写及 summary 类型 `ai_request` 可显式带 `archive=true`；不支持对旧档案私有问答或自动注入当前对话。会中维护仍检查当前主持/联席，会后检查持久化原发起人；来源仍绑定选中场次及公开记录。用户不能只凭房间号取档案。
+
 已实现 D5 的只读工具、本场私有历史、共享阶段摘要和人工纪要编辑/保存/导出。个人问答不广播；共享内容由主持人 / 联席显式操作，实际界面与内容质量仍待集中验收。
 
 ## 纪要检查

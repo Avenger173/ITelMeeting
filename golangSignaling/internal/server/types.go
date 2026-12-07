@@ -27,15 +27,16 @@ type ClientInfo struct {
 }
 
 type Client struct {
-	conn        *websocket.Conn
-	hub         *Hub
-	writeMu     sync.Mutex
-	auth        AuthState
-	info        *ClientInfo
-	meeting     *meetingSession
-	recorder    *recorderRun
-	closing     bool
-	rtcRequests map[uint64]context.CancelFunc
+	lastProfileUpdate time.Time
+	conn              *websocket.Conn
+	hub               *Hub
+	writeMu           sync.Mutex
+	auth              AuthState
+	info              *ClientInfo
+	meeting           *meetingSession
+	recorder          *recorderRun
+	closing           bool
+	rtcRequests       map[uint64]context.CancelFunc
 }
 
 type baseMessage struct {
@@ -55,6 +56,7 @@ type authLoginMessage struct {
 }
 
 type joinMessage struct {
+	Mode   string `json:"mode,omitempty"`
 	Type   string `json:"type"`
 	Room   string `json:"room"`
 	Stream string `json:"stream"`

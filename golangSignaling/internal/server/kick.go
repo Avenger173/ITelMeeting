@@ -93,6 +93,7 @@ func (h *Hub) kickMember(c *Client, room, to string) (kickResult, string) {
 	}
 
 	h.mu.Lock()
+	archivedMeeting := target.meeting
 	state.pending = false
 	var closeTarget *Client
 	if target.info == info {
@@ -101,6 +102,11 @@ func (h *Hub) kickMember(c *Client, room, to string) (kickResult, string) {
 		closeTarget = target
 	}
 	h.mu.Unlock()
+	if h.store != nil && archivedMeeting != nil {
+		if h.store.RevokeArchive(archivedMeeting.MeetingSession, info.User) != nil {
+			log.Printf("[Archive] kicked member revocation persistence failed")
+		}
+	}
 	return kickResult{target: closeTarget, actor: actor.Stream, actorUser: actor.User, mediaRemoved: h.rtc.Enabled}, ""
 }
 

@@ -1,18 +1,24 @@
 # 工作台验证（D3）
 
-首页只提供真实入口：内置会议和本地录制目录，不提供下载/卸载，也不提前展示未实现的转写和纪要。
+首页提供账号、入会大厅、会议记录和本地录制目录；会议窗口按需创建，账号和媒体会话解耦，不提供尚未实现的模块下载/卸载。
+
+账号现为左下角圆形入口与小型弹窗，卡片不再按窗口高度强行拉伸。布局参考 [Fluent 对话框](https://fluent2.microsoft.design/components/web/react/core/dialog/usage)、[头像](https://fluent2.microsoft.design/components/web/react/core/avatar/usage) 与 [间距规范](https://fluent2.microsoft.design/layout)，使用 Qt 原生绘制，不引入 Web 前端或第三方头像网站。
 
 ## 本机复测
 
 在项目根目录执行；需要已构建的 Qt RTC Debug 程序、Windows UI Automation、Python 与 Pillow：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\workbench\check_navigation.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\workbench\check_workspace.ps1
 ```
 
-检查按需创建会议、D 盘录制路径、菜单返回、关闭会议返回、重复进入及关闭首页退出；截图保存至 `build/webrtc/workbench-*.png`。仅控制脚本启动的进程。
+需要本地 Ubuntu 在线。使用随机合成账号检查启动登录、自定会议码、窗口并存、档案复用、离会保留登录、重新建会、邀请转交和正常退出；不自动开启采集、不调用收费模型。截图在 `build/webrtc/workspace-*.png`，仅控制自己启动的进程。完成后按输出的准确用户名/房间清理本次测试数据，不批量删除历史测试或真实账号。
 
-加 `-WithMedia` 会使用随机临时账号连接本地 Go/SFU，两次真实采集并发布，再销毁会议模块、重新进入；需要 Ubuntu 服务在线且摄像头/麦克风可用。测试恢复原记住账号设置，打印临时用户名但不打印密码；临时账号及事件需通过本地部署测试清理流程删除，不删除真实账号。
+头像联调：执行 `pythonMeetingService/.venv/Scripts/python.exe -X utf8 experiments/workbench/check_profiles.py`。使用两个随机账号和合成 PNG，验证预设、照片、共同参会后查询与跨端更新、无关账号拒绝、重新登录恢复；不使用真实照片或调用模型。清理输出的两个准确账号时，应同时删除其 `user_profiles` 及仅由这些测试成员参与的会议数据。
+
+Qt 助手检查含圆形透明边界、6 款预设、照片缩放、文档安全资源及身份展示；Go 含头像格式/尺寸拒绝、不可伪造修改他人头像；显式本地 MySQL 的 `TestProfilesMySQL` 验证共同参会权限、撤销与持久化。头像更新不会改变聊天/转写正文或参会身份。
+
+`check_navigation.ps1` 是旧的会中登录流程检查，不用于当前工作台；真实设备采集、双端互看、会控与 AI 内容仍需另行回归。脚本不注册系统 URL 协议；系统唤起由个人页面显式启用，自动化仅检查命令行邀请转交。
 
 ## 目录单测
 

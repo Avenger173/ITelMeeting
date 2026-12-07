@@ -18,12 +18,19 @@ func (hub *Hub) handleMinutes(client *Client, raw []byte) {
 		RequestID string                 `json:"request_id"`
 		Room      string                 `json:"room"`
 		SessionID string                 `json:"session_id"`
+		Archive   bool                   `json:"archive,omitempty"`
 		Update    *storage.MinutesUpdate `json:"update,omitempty"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(&request)
 	info, meeting, code := hub.chatIdentity(client, request.Room, request.SessionID)
+	if request.Archive {
+		info, meeting, code = hub.archiveIdentity(client, request.SessionID)
+		if code == "" && meeting.Room != request.Room {
+			code = "session_mismatch"
+		}
+	}
 	fail := func(code string) {
 		_ = client.sendJSON(map[string]any{"type": "meeting_minutes_error", "request_id": request.RequestID, "room": request.Room, "session_id": request.SessionID, "code": code})
 	}
@@ -43,7 +50,7 @@ func (hub *Hub) handleMinutes(client *Client, raw []byte) {
 		return
 	}
 	meeting.mu.Lock()
-	if !hub.inMeeting(client, meeting) {
+	if !hub.aiCurrent(client, meeting) {
 		meeting.mu.Unlock()
 		return
 	}
@@ -63,7 +70,7 @@ func (hub *Hub) handleMinutes(client *Client, raw []byte) {
 		view, found, err = hub.minutesStore.ReadMinutes(meeting.ID)
 	}
 	meeting.mu.Unlock()
-	if !hub.inMeeting(client, meeting) {
+	if !hub.aiCurrent(client, meeting) {
 		return
 	}
 	if err != nil {
@@ -97,7 +104,7 @@ func (hub *Hub) notifyMinutes(meeting *meetingSession, revision int64) {
 	hub.mu.RLock()
 	clients := []*Client{}
 	for client := range hub.clients {
-		if !client.closing && client.meeting == meeting && client.info != nil && !hub.memberBlockedLocked(meeting.Room, client.info.User) {
+		if !client.closing && client.meeting != nil && client.meeting.ID == meeting.ID && client.info != nil && !hub.memberBlockedLocked(meeting.Room, client.info.User) {
 			clients = append(clients, client)
 		}
 	}

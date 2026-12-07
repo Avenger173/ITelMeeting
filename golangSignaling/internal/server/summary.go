@@ -23,6 +23,9 @@ type meetingSummaryStore interface {
 var summaryInlineCitation = regexp.MustCompile(`\[[CT][0-9]+\]`)
 
 func (hub *Hub) mayGenerateSummary(client *Client, meeting *meetingSession, generation string) bool {
+	if meeting != nil && meeting.Archived {
+		return hub.archiveEditor(client, meeting)
+	}
 	hub.mu.RLock()
 	defer hub.mu.RUnlock()
 	if meeting == nil || client.closing || !client.auth.Authed || client.meeting != meeting || client.info == nil || client.info.User != client.auth.User || client.info.RTCSession != generation || hub.memberBlockedLocked(meeting.Room, client.info.User) {
@@ -130,7 +133,7 @@ func (hub *Hub) notifySummary(meeting *meetingSession, identity int64) {
 	hub.mu.RLock()
 	clients := []*Client{}
 	for client := range hub.clients {
-		if !client.closing && client.meeting == meeting && client.info != nil && !hub.memberBlockedLocked(meeting.Room, client.info.User) {
+		if !client.closing && client.meeting != nil && client.meeting.ID == meeting.ID && client.info != nil && !hub.memberBlockedLocked(meeting.Room, client.info.User) {
 			clients = append(clients, client)
 		}
 	}
@@ -146,11 +149,18 @@ func (hub *Hub) handleSummaryHistory(client *Client, raw []byte) {
 		RequestID string `json:"request_id"`
 		Room      string `json:"room"`
 		SessionID string `json:"session_id"`
+		Archive   bool   `json:"archive,omitempty"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(&request)
 	_, meeting, code := hub.chatIdentity(client, request.Room, request.SessionID)
+	if request.Archive {
+		_, meeting, code = hub.archiveIdentity(client, request.SessionID)
+		if code == "" && meeting.Room != request.Room {
+			code = "session_mismatch"
+		}
+	}
 	if err != nil || request.RequestID == "" || len(request.RequestID) > 128 || request.SessionID == "" {
 		code = "bad_args"
 	}
@@ -165,13 +175,13 @@ func (hub *Hub) handleSummaryHistory(client *Client, raw []byte) {
 		return
 	}
 	meeting.mu.Lock()
-	if !hub.inMeeting(client, meeting) {
+	if !hub.aiCurrent(client, meeting) {
 		meeting.mu.Unlock()
 		return
 	}
 	records, err := hub.summaryStore.ReadSummaries(meeting.ID, 5)
 	meeting.mu.Unlock()
-	if !hub.inMeeting(client, meeting) {
+	if !hub.aiCurrent(client, meeting) {
 		return
 	}
 	if err != nil {

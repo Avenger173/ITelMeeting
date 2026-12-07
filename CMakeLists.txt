@@ -41,11 +41,20 @@ link_directories("${MRWEBRTC_LIB_DIR}")
 #===MixedReality-WebRTC(NuGet)集成结束===
 
 set(PROJECT_SOURCES
+    avatarstore.cpp avatarstore.h
         main.cpp
         workbenchwindow.cpp
         workbenchwindow.h
+        meetingarchivewidget.cpp
+        meetingarchivewidget.h
         apppaths.cpp
         apppaths.h
+        clientsession.cpp
+        clientsession.h
+        meetinginvite.cpp
+        meetinginvite.h
+        assistanttext.cpp
+        assistanttext.h
         meetingchatclient.cpp
         meetingchatclient.h
         sharedrecordercontroller.cpp

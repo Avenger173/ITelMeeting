@@ -37,6 +37,7 @@ type aiRequest struct {
 	ThreadID  string   `json:"thread_id"`
 	Mode      string   `json:"mode"`
 	Operation string   `json:"operation,omitempty"`
+	Archive   bool     `json:"archive,omitempty"`
 	Message   string   `json:"message"`
 	History   []aiTurn `json:"history"`
 }
@@ -86,7 +87,7 @@ func (hub *Hub) handleAIRequest(client *Client, raw []byte) {
 	if query.Operation == "" {
 		query.Operation = "question"
 	}
-	info, meeting, code := hub.chatIdentity(client, query.Room, query.SessionID)
+	info, meeting, code := hub.aiIdentity(client, query)
 	fail := func(code string) {
 		_ = client.sendJSON(map[string]any{"type": "ai_error", "code": code, "request_id": query.RequestID, "room": query.Room, "session_id": query.SessionID, "thread_id": query.ThreadID})
 	}
@@ -205,8 +206,8 @@ func (hub *Hub) handleAIRequest(client *Client, raw []byte) {
 			payload["history"] = []aiTurn{}
 		}
 		data, status, err := hub.internalPost(ctx, hub.ai.AssistantURL+"/meeting-agent", payload)
-		current, currentMeeting, currentCode := hub.chatIdentity(client, info.Room, meeting.ID)
-		if currentCode != "" || currentMeeting != meeting || current.RTCSession != info.RTCSession || ctx.Err() == context.Canceled {
+		current, currentMeeting, currentCode := hub.aiIdentity(client, query)
+		if currentCode != "" || currentMeeting.ID != meeting.ID || current.RTCSession != info.RTCSession || ctx.Err() == context.Canceled {
 			return
 		}
 		if err != nil {
@@ -246,7 +247,7 @@ func (hub *Hub) handleAIRequest(client *Client, raw []byte) {
 				fail(code)
 				return
 			}
-			if !hub.inMeeting(client, meeting) || ctx.Err() != nil {
+			if !hub.aiCurrent(client, meeting) || ctx.Err() != nil {
 				return
 			}
 			hub.summaryReply(client, query, saved, false)

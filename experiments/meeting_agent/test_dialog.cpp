@@ -2,11 +2,21 @@
 #include "../../localvisionservice.h"
 #include "../../meetingsummarydialog.h"
 #include "../../meetingminutesdialog.h"
+#include "../../meetingarchivewidget.h"
+#include "../../clientsession.h"
+#include "../../meetinginvite.h"
+#include "../../assistanttext.h"
+#include "../../avatarstore.h"
 #include <QPlainTextEdit>
 #include <QLineEdit>
+#include <QLabel>
+#include <QNetworkProxy>
+#include <QtCore/qscopeguard.h>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QTabWidget>
+#include <QWebSocketServer>
+#include <QWebSocket>
 #include <QDir>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
@@ -60,6 +70,113 @@ private:
         return {{"title",QStringLiteral("组会纪要")},{"progress",QStringLiteral("已完成基础测试 [C1]")},{"problems",""},{"decisions",""},{"tasks",""},{"open_questions",""}};
     }
 private slots:
+    void avatarsAreCircularBoundedAndSafeResources() {
+        auto* store=AvatarStore::instance();store->reset();
+        const auto fallback=store->image("fixture",32);QCOMPARE(fallback.pixelColor(0,0).alpha(),0);QVERIFY(fallback.pixelColor(16,16).alpha()>0);
+        QSet<QRgb> colors;for(int index=0;index<6;++index)colors.insert(AvatarStore::preset(index).pixel(48,8));QCOMPARE(colors.size(),6);
+        QTemporaryDir temporary(QCoreApplication::applicationDirPath()+"/avatar-test-XXXXXX");QVERIFY(temporary.isValid());
+        const auto path=temporary.filePath("test.png");QImage photo(160,100,QImage::Format_RGB32);photo.fill(Qt::red);QVERIFY(photo.save(path));QString error;const auto avatar=AvatarStore::photo(path,&error);QVERIFY(error.isEmpty());QVERIFY(avatar.startsWith("png:"));
+        store->receive(QJsonObject{{"profile",QJsonObject{{"user","fixture"},{"avatar",avatar}}}});QCOMPARE(store->image("fixture",32).pixelColor(16,16),QColor(Qt::red));
+        AssistantDocument document;const auto html=store->html(&document,"fixture");document.setHtml(html+"<p>&lt;unsafe&gt;</p>");QVERIFY(document.toHtml().contains("avatar:"));QVERIFY(document.toPlainText().contains("<unsafe>"));
+        const QUrl resource(QRegularExpression("src='([^']+)'").match(html).captured(1));QCOMPARE(document.resource(QTextDocument::ImageResource,resource).value<QImage>().pixelColor(28,28),QColor(Qt::red));QVERIFY(!document.resource(QTextDocument::ImageResource,QUrl("file:///private/avatar.png")).isValid());
+        store->receive(QJsonObject{{"profile",QJsonObject{{"user","fixture"},{"avatar","preset:1"}}}});QVERIFY(store->image("fixture",32).pixelColor(16,16)!=QColor(Qt::red));QVERIFY(document.resource(QTextDocument::ImageResource,resource).value<QImage>().pixelColor(28,28)!=QColor(Qt::red));
+        QVERIFY(AvatarStore::photo(temporary.filePath("missing.png"),&error).isEmpty());QVERIFY(!error.isEmpty());store->reset();
+    }
+    void invitationParsingAndEscapedAnswerFormatting() {
+        QCOMPARE(MeetingInvite::roomFromText("smartmeet://join?room=123456"),QString("123456"));
+        QCOMPARE(MeetingInvite::link("123456"),QString("smartmeet://join?room=123456"));
+        for(const auto& invalid:{QString("https://evil.test/join?room=123456"),QString("smartmeet://join?room=123456&server=evil"),QString("smartmeet://user:secret@join?room=123456"),QString("smartmeet://join?room=123456&room=654321"),QString("smartmeet://join?room=abc"),QString("smartmeet://join?room=123456#fragment")})QVERIFY(MeetingInvite::roomFromText(invalid).isEmpty());
+        const QString malformed=QStringLiteral("**分析**\\n1. 第一项\\n\\n2. 第二项 [T1]");
+        const QString formatted=AssistantText::normalize(malformed);
+        QVERIFY(formatted.contains('\n'));QVERIFY(!formatted.contains("\\n"));
+        QCOMPARE(AssistantText::normalize("```python\\nprint('\\n')\\n```"),QString("```python\\nprint('\\n')\\n```"));
+        QCOMPARE(AssistantText::normalize("C:\\new\\notes"),QString("C:\\new\\notes"));
+        AiAssistantDialog dialog;configure(dialog,9);QVERIFY(!dialog.findChild<QLabel*>("promptLabel"));
+    }
+    void oneSoftwareLoginCanReadArchivesWithoutJoining() {
+        QWebSocketServer endpoint("session fixture",QWebSocketServer::NonSecureMode);QVERIFY(endpoint.listen(QHostAddress::LocalHost,0));
+        int connections=0,logins=0,listings=0;QPointer<QWebSocket> peer;
+        connect(&endpoint,&QWebSocketServer::newConnection,this,[&]{
+            ++connections;peer=endpoint.nextPendingConnection();
+            connect(peer,&QWebSocket::textMessageReceived,this,[&](const QString& text){
+                const auto request=QJsonDocument::fromJson(text.toUtf8()).object();
+                if(request.value("type").toString()=="auth_login"){++logins;peer->sendTextMessage("{\"type\":\"auth_ok\",\"user\":\"fixture\"}");}
+                if(request.value("type").toString()=="archive_list"){++listings;peer->sendTextMessage(QJsonDocument(QJsonObject{{"type","archive_list"},{"request_id",request.value("request_id")},{"meetings",QJsonArray{}}}).toJson(QJsonDocument::Compact));}
+            });
+        });
+        const bool existed=qEnvironmentVariableIsSet("SMARTMEET_SIGNAL_URL");const auto previous=qgetenv("SMARTMEET_SIGNAL_URL");qputenv("SMARTMEET_SIGNAL_URL",QString("ws://127.0.0.1:%1").arg(endpoint.serverPort()).toUtf8());
+        ClientSession session;MeetingArchiveWidget archive;archive.setWorkspaceOnly();
+        if(existed)qputenv("SMARTMEET_SIGNAL_URL",previous);else qunsetenv("SMARTMEET_SIGNAL_URL");
+        connect(&session,&ClientSession::message,&archive,&MeetingArchiveWidget::receive);
+        connect(&session,&ClientSession::stateChanged,&archive,[&]{archive.setExternal(session.ready(),session.user());});
+        connect(&archive,&MeetingArchiveWidget::request,&session,&ClientSession::send);
+        const auto previousProxy=QNetworkProxy::applicationProxy();
+        auto restoreProxy=qScopeGuard([previousProxy]{QNetworkProxy::setApplicationProxy(previousProxy);});
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",1));
+        session.login("fixture","unit-only-password");QTRY_VERIFY_WITH_TIMEOUT(session.ready(),3000);QTest::qWait(100);
+        QTRY_COMPARE(listings,1);archive.setExternal(true,session.user());QTRY_COMPARE(listings,2);
+        QCOMPARE(connections,1);QCOMPARE(logins,1);QVERIFY(archive.findChild<QLineEdit*>("archiveUsername")->isHidden());
+        session.logout();QVERIFY(!session.ready());if(peer)peer->deleteLater();
+    }
+    void standaloneArchiveLoginAndDestructionAreSafe() {
+        QWebSocketServer endpoint("archive fixture",QWebSocketServer::NonSecureMode);
+        QVERIFY(endpoint.listen(QHostAddress::LocalHost,0));
+        QPointer<QWebSocket> peer;
+        connect(&endpoint,&QWebSocketServer::newConnection,this,[&]{
+            peer=endpoint.nextPendingConnection();
+            connect(peer,&QWebSocket::textMessageReceived,this,[&](const QString& text){
+                const auto request=QJsonDocument::fromJson(text.toUtf8()).object();
+                QJsonObject reply;
+                if(request.value("type").toString()=="auth_login")reply=QJsonObject{{"type","auth_ok"},{"user","fixture"}};
+                else if(request.value("type").toString()=="archive_list")reply=QJsonObject{{"type","archive_list"},{"request_id",request.value("request_id")},{"meetings",QJsonArray{QJsonObject{{"session_id","FIXTURE"},{"room","room"},{"started_ms",1000},{"state","ended"}}}}};
+                if(!reply.isEmpty())peer->sendTextMessage(QJsonDocument(reply).toJson(QJsonDocument::Compact));
+            });
+        });
+        const bool existed=qEnvironmentVariableIsSet("SMARTMEET_SIGNAL_URL");const QByteArray previous=qgetenv("SMARTMEET_SIGNAL_URL");
+        qputenv("SMARTMEET_SIGNAL_URL",QString("ws://127.0.0.1:%1").arg(endpoint.serverPort()).toUtf8());
+        auto* page=new MeetingArchiveWidget;
+        if(existed)qputenv("SMARTMEET_SIGNAL_URL",previous);else qunsetenv("SMARTMEET_SIGNAL_URL");
+        page->findChild<QLineEdit*>("archiveUsername")->setText("fixture");page->findChild<QLineEdit*>("archivePassword")->setText("unit-only-password");
+        page->findChild<QPushButton*>("archiveLogin")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(page->findChild<QListWidget*>("archiveMeetings")->count(),1,3000);
+        QVERIFY(page->findChild<QLineEdit*>("archivePassword")->text().isEmpty());
+        QVERIFY(!page->findChild<QLineEdit*>("archiveUsername")->isEnabled());
+        delete page;
+        QTRY_VERIFY_WITH_TIMEOUT(!peer||peer->state()==QAbstractSocket::UnconnectedState,3000);
+        if(peer)peer->deleteLater();
+    }
+    void archivePageIsIndependentAndDoesNotRestoreAnotherMeeting() {
+        MeetingArchiveWidget page;
+        QSignalSpy requests(&page,&MeetingArchiveWidget::request);
+        page.setExternal(true,"alice");
+        auto response=requests.last().first().toJsonObject();
+        response["type"]="archive_list";
+        response["meetings"]=QJsonArray{QJsonObject{{"session_id","FIRST"},{"room","same-room"},{"started_ms",1000},{"state","ended"}},QJsonObject{{"session_id","SECOND"},{"room","same-room"},{"started_ms",1000},{"state","ended"}}};
+        page.receive(response);
+        auto* list=page.findChild<QListWidget*>("archiveMeetings");
+        QCOMPARE(list->count(),2);
+        list->setCurrentRow(0);
+        auto old=requests.last().first().toJsonObject();
+        list->setCurrentRow(1);
+        old["type"]="archive_detail";old["data"]=QJsonObject{{"owner","stale-owner"}};
+        page.receive(old);
+        QVERIFY(!page.findChildren<QTextBrowser*>().first()->toPlainText().contains("stale-owner"));
+        QCOMPARE(requests.last().first().toJsonObject().value("session_id").toString(),QString("SECOND"));
+        auto current=requests.last().first().toJsonObject();current["type"]="archive_detail";current["data"]=QJsonObject{{"owner","alice"},{"members",QJsonArray{"alice","silent"}}};page.receive(current);
+        page.resize(1050,720);page.show();
+        if(qEnvironmentVariableIsSet("SMARTMEET_ARCHIVE_CAPTURE")){QTest::qWait(50);QVERIFY(page.grab().save(qEnvironmentVariable("SMARTMEET_ARCHIVE_CAPTURE")));}
+        page.setExternal(false);
+        QCOMPARE(list->count(),0);
+    }
+    void assistantToolbarOpensArchivesWithoutCallingTheModel() {
+        AiAssistantDialog dialog;configure(dialog,9);dialog.setServerManaged(true);
+        QSignalSpy archives(&dialog,&AiAssistantDialog::openArchiveRequested);
+        QSignalSpy model(&dialog,&AiAssistantDialog::requestServerAnswer);
+        dialog.findChild<QPushButton*>("stageSummaryButton")->click();
+        QCOMPARE(archives.size(),1);QCOMPARE(model.size(),0);
+        QVERIFY(dialog.findChild<QPushButton*>("retryPrivateButton")->isHidden());
+        QVERIFY(!dialog.findChild<QPushButton*>("privateSettingsButton")->isChecked());
+    }
     void optionalRealVisionProcessLifecycle() {
         if (!qEnvironmentVariableIsSet("SMARTMEET_TEST_VISION")) QSKIP("Set SMARTMEET_TEST_VISION=1 to run the installed local vision runtime check");
         LocalVisionService first, second;
@@ -397,7 +514,7 @@ private slots:
         personal["answer"] = "private-only-answer [C1]";
         dialog.receiveServerAnswer(personal);
         dialog.findChild<QCheckBox*>("savePrivateHistory")->setChecked(true);
-        dialog.findChild<QPushButton*>("stageSummaryButton")->click();
+        dialog.openStageSummary();
         QCOMPARE(histories.size(),1);
         auto page = histories.last().first().toJsonObject();
         page["type"] = "meeting_summary_history";
@@ -460,7 +577,7 @@ private slots:
         dialog.setMeetingContext(true,"session",true);
         QSignalSpy requests(&dialog,&AiAssistantDialog::requestServerAnswer);
         QSignalSpy histories(&dialog,&AiAssistantDialog::requestSharedDocument);
-        dialog.findChild<QPushButton*>("stageSummaryButton")->click();
+        dialog.openStageSummary();
         auto page = histories.last().first().toJsonObject();
         page["type"] = "meeting_summary_history";
         page["summaries"] = QJsonArray{};
@@ -601,7 +718,7 @@ private slots:
         dialog.setServerManaged(true);
         QSignalSpy documents(&dialog,&AiAssistantDialog::requestSharedDocument);
         QSignalSpy questions(&dialog,&AiAssistantDialog::requestServerAnswer);
-        dialog.findChild<QPushButton*>("stageSummaryButton")->click();
+        dialog.openStageSummary();
         auto response = documents.last().first().toJsonObject();
         response["type"] = "meeting_summary_history";
         response["summaries"] = QJsonArray{savedSummary()};

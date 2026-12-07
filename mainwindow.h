@@ -3,6 +3,8 @@
 
 
 #include <QMainWindow>
+class ClientSession;
+class QTextBrowser;
 #include <QJsonObject>
 #include <QTimer>           // 定时器
 #include <QFile>            // 文件读写
@@ -94,7 +96,7 @@ class MainWindow : public QMainWindow
     QString sharedRecorderState = QStringLiteral("off");
     MeetingChatClient* meetingChat = nullptr;
     MeetingChatClient* meetingTranscript = nullptr;
-    QPlainTextEdit* transcriptLog = nullptr;
+    QTextBrowser* transcriptLog = nullptr;
     QLabel* transcriptHistoryStatus = nullptr;
     QLabel* chatHistoryStatus = nullptr;
     QHash<QString,QString> pendingChatMessages;
@@ -102,6 +104,22 @@ class MainWindow : public QMainWindow
 public:
     MainWindow(QWidget *parent = nullptr); // 构造：初始化 UI 与各子系统
     ~MainWindow();                         // 析构：触发完整停会与资源回收
+    bool archiveConnectionReady() const { return signalConnected&&signalAuthed; }
+    QString archiveUser() const { return loginUser; }
+    void sendArchiveRequest(const QJsonObject& request);
+    void bindWorkspace(ClientSession* session);
+    void joinWorkspaceRoom(const QString& room,bool create);
+    bool workspaceInMeeting() const {return workspaceWantsMeeting;}
+    QString workspaceRoom() const {return roomId;}
+signals:
+    void archiveMessage(const QJsonObject& message);
+    void showArchiveRequested();
+    void recordingArchived(const QString& user,const QString& session,const QString& path);
+    void workspaceJoined(const QString& room);
+    void workspaceLeft();
+    void workspaceStatus(const QString& message);
+    void workspaceLogoutRequested();
+public:
 
     // 事件重写：统一拦截键盘/鼠标/控件事件
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -145,6 +163,9 @@ private slots:
     QString buildRtmpPlayUrl(const QString &stream) const;
 
 private:
+    ClientSession* workspaceSession=nullptr;
+    bool workspaceManaged=false,workspaceWantsMeeting=false,workspaceJoining=false;
+    QString workspaceJoinMode;
     bool rtcEnabled = false;
     RtcSession *rtcSession = nullptr;
     QString rtcTokenRequestId;
@@ -442,7 +463,7 @@ private:
     QLabel *meetingStatsLabel = nullptr;         // 顶部会中统计标签
     QListWidget *roomUserList = nullptr;         // 成员列表
     QPlainTextEdit *roomEventLog = nullptr;      // 事件日志框
-    QPlainTextEdit *chatMessageLog = nullptr;    // 聊天消息显示框
+    QTextBrowser *chatMessageLog = nullptr;
     QTextEdit *chatInputEdit = nullptr;          // 聊天输入框
     QPushButton *sendChatButton = nullptr;       // 聊天发送按钮
     QPushButton *askAiButton = nullptr;          // AI 助手按钮
@@ -468,6 +489,7 @@ private:
         QFrame *frame = nullptr;       // 卡片外框
         QLabel *videoLabel = nullptr;  // 视频画面标签
         QLabel *nameLabel = nullptr;   // 名称标签
+        QLabel *avatarLabel = nullptr;
         QLabel *stateLabel = nullptr;  // 状态标签（未推流等）
         QLabel *cornerBadge = nullptr; // 角标（主持/麦克风/摄像头）
         QString stream;                // 该卡片绑定的 stream
@@ -537,6 +559,7 @@ private:
     bool signalAuthed = false;              // 是否完成 auth_ok
     bool authRegisterTried = false;         // 当前流程是否已尝试注册
     QString loginUser;                      // 登录账号
+    QString recordingArchiveUser,recordingArchiveSession;
     QString loginPassword;                  // 登录密码（内存中临时保存）
     bool pendingAuthRegister = false;       // 连接后是否先走注册
     QFrame *loginOverlay = nullptr;         // 登录遮罩层

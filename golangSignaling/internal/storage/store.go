@@ -95,7 +95,13 @@ func (s *Store) InitSchema() error {
 	if err := s.initSummarySchema(); err != nil {
 		return err
 	}
-	return s.initMinutesSchema()
+	if err := s.initMinutesSchema(); err != nil {
+		return err
+	}
+	if err := s.initArchiveSchema(); err != nil {
+		return err
+	}
+	return s.initProfileSchema()
 }
 
 // Existing databases may predate the username constraint. Keep valid unique

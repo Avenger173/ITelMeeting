@@ -17,6 +17,8 @@ type agentGrant struct {
 	session    string
 	generation string
 	expires    time.Time
+	archived   bool
+	user       string
 }
 
 func (hub *Hub) revokeAgentGrants(client *Client) {
@@ -34,6 +36,16 @@ func (hub *Hub) issueAgentGrant(client *Client) (map[string]any, string) {
 }
 
 func (hub *Hub) issueAgentGrantFor(client *Client, expected *meetingSession, generation string) (map[string]any, string) {
+	if expected != nil && expected.Archived {
+		if !hub.archiveEditor(client, expected) {
+			return nil, "meeting_access_expired"
+		}
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		token := rand.Text() + rand.Text()
+		hub.agentGrants[sha256.Sum256([]byte(token))] = agentGrant{client: client, room: expected.Room, session: expected.ID, expires: time.Now().Add(5 * time.Minute), archived: true, user: client.auth.User}
+		return map[string]any{"token": token}, ""
+	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	if _, exists := hub.clients[client]; !exists || client.closing || !client.auth.Authed || client.info == nil || client.meeting == nil {
@@ -48,7 +60,7 @@ func (hub *Hub) issueAgentGrantFor(client *Client, expected *meetingSession, gen
 	}
 	now := time.Now()
 	for identity, grant := range hub.agentGrants {
-		if !now.Before(grant.expires) || grant.client == client || grant.client.closing || grant.client.info == nil {
+		if !now.Before(grant.expires) || grant.client == client || grant.client.closing || (!grant.archived && grant.client.info == nil) {
 			delete(hub.agentGrants, identity)
 		}
 	}
@@ -84,6 +96,10 @@ func (hub *Hub) currentAgentGrant(request *http.Request) (agentGrant, *meetingSe
 	hub.mu.RUnlock()
 	if !exists || !time.Now().Before(grant.expires) {
 		return grant, nil, false
+	}
+	if grant.archived {
+		info, meeting, code := hub.archiveIdentity(grant.client, grant.session)
+		return grant, meeting, code == "" && info.User == grant.user
 	}
 	info, meeting, code := hub.chatIdentity(grant.client, grant.room, grant.session)
 	return grant, meeting, code == "" && info.RTCSession == grant.generation

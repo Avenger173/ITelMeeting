@@ -32,7 +32,7 @@ func TestSummaryMySQL(test *testing.T) {
 	defer func() {
 		for _, session := range sessions {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			for _, table := range []string{"meeting_minutes", "meeting_summaries", "meeting_transcripts", "meeting_chat_messages"} {
+			for _, table := range []string{"meeting_minutes", "meeting_summaries", "meeting_private_assistant_turns", "meeting_transcripts", "meeting_chat_messages"} {
 				if _, err := store.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE session_id=?`, session.ID); err != nil {
 					test.Error("synthetic row cleanup failed")
 				}
@@ -91,4 +91,5 @@ func TestSummaryMySQL(test *testing.T) {
 		test.Fatal("summary history or failed-write isolation failed")
 	}
 	checkMinutesMySQL(test, store, session, sessions[1], saved.ID)
+	checkArchivesMySQL(test, store, session, sessions[1])
 }
