@@ -37,6 +37,27 @@ python3 install_shared_ai.py \
 
 ## 运维与限制
 
+### 数据库备份与恢复演练
+
+在 Ubuntu 上以 sudo 执行仓库中的工具，使用本机 MySQL root socket 认证，不在参数中填写数据库密码：
+
+```bash
+sudo python3 deploy/linux/backup_database.py backup --verify
+sudo python3 deploy/linux/backup_database.py verify --backup /opt/smartmeet/backups/database/<本次目录>
+```
+
+- 输出目录 0700，SQL、清单和校验回执 0600；包含当前全部 11 张应用表，包括档案、私人问答及头像。不保存正文到日志，不上传 GitHub。
+- 备份使用 InnoDB 事务快照；备份期间不要运行建表、升级或其他 DDL。[MySQL 官方说明](https://dev.mysql.com/doc/refman/8.0/en/mysqldump.html)
+- 演练只新建随机临时库和仅能访问该库的账号，使用受限账号导入，校验结构、逐表行数与重新导出的内容摘要；结束后删除自己创建的临时对象。损坏文件、公开权限、符号/硬链接与不完整表清单会拒绝；不覆盖或清空 `smartmeet`，不重启会议服务。
+- 正常结束及可处理失败会清理临时对象；断电或强杀可能留下 `smartmeet_restorecheck_` 库及 `sm_restore_` 账号，须管理员核对后清理。工具不会为“清理”而批量删除既有库或账号。
+- 仅支持本工具生成、可信管理员保管的当前 MySQL 8.0 备份，不接受任意 SQL，也不提供生产库覆盖命令。导入使用非交互 binary mode，禁用本地客户端命令执行。[客户端说明](https://dev.mysql.com/doc/refman/8.0/en/mysql-command-options.html)
+- 校验通过不代表完整环境可恢复：私有配置、模型、客户端录像和 D 盘索引需分别备份；不包含 MySQL 系统账号/授权。SQL 含私人记录和账号哈希，复制离机前加密，不放公共网盘或仓库。
+- 当前备份仍在虚拟机磁盘，不能抵御虚拟机/磁盘丢失；应另存受保护的 D 盘副本或异机副本。云端迁移时还需在目标环境重新演练。
+
+单测：`python -m unittest discover -s deploy/linux/tests -v`。Linux root 环境包含文件所有权/权限测试；Windows 会跳过这两项。单测只用合成文件与 mock SQL，不连接真实业务库。
+
+### 服务管理
+
 ```bash
 systemctl status smartmeet-ai smartmeet-meeting --no-pager
 journalctl -u smartmeet-ai -u smartmeet-meeting -n 50 --no-pager

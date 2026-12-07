@@ -48,6 +48,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\rtc\run-local.ps1
 
 ## 排障
 
+数据库可恢复性检查见 [备份与隔离恢复演练](../deploy/linux/README.md#数据库备份与恢复演练)：当前工具只向临时库恢复，不覆盖实际会议库；私有配置和本地录像需另行备份。它是管理员工具，不是普通用户入会的额外步骤。
+
 | 现象 | 优先检查 |
 |---|---|
 | 无法登录或入会 | Ubuntu、VMware 网络、Go 地址和端口 |
