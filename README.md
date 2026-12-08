@@ -31,7 +31,7 @@ ITELMeeting 将多人音视频交流、屏幕共享、协同白板与基于会�
 
 客户端基于 **C++ / Qt**，业务服务采用 **Go**，通过 **WebRTC + LiveKit SFU** 发布和订阅媒体；独立 Python 服务提供共享语音转写与会议 Agent，本地视觉推理用于虚拟背景和检测增强。
 
-> 本仓库提供源码与部署工具，尚未提供免安装发行包。AI 回答和语音转写需要人工核对，不应替代正式会议决策。
+> 本仓库提供源码、部署工具和 [Windows 本地测试包构建方法](./deploy/windows/README.md)，尚无正式公开发行版。AI 回答和语音转写需要人工核对，不应替代正式会议决策。
 
 ## 核心能力
 
@@ -109,6 +109,8 @@ flowchart LR
 客户端使用 Windows + MSVC 工具链，需准备 Qt、FFmpeg、OpenCV 与 RTC SDK。依赖与构建方法见 [客户端接入说明](./rtc/README.md)。
 
 首次构建还需按 [依赖说明](./docs/DEPENDENCIES.md) 准备未纳入版本控制的 RNNoise 模型数据。
+
+需要脱离开发环境运行时，可生成 [Release 目录测试包](./deploy/windows/README.md)，按需包含本地视觉运行时；不携带服务器密钥，仍需要可达的服务端。
 
 ### 3. 配置并运行
 

@@ -20,6 +20,7 @@ def main():
     import uvicorn
     server = uvicorn.Server(uvicorn.Config('main:app', host='127.0.0.1', port=arguments.port,
                                          use_colors=False, timeout_graceful_shutdown=3))
+    server.config.load()
 
     def watch_owner():
         if os.name == 'nt':

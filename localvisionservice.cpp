@@ -30,21 +30,30 @@ LocalVisionService::~LocalVisionService()
 QUrl LocalVisionService::start(const QString& logDirectory)
 {
     if (process.state() != QProcess::NotRunning) return address;
+    const QString applicationDirectory = QCoreApplication::applicationDirPath();
+    const QString bundledDirectory = QDir(applicationDirectory).filePath("vision");
+    QString executable = QDir(bundledDirectory).filePath("smartmeet_vision.exe");
     QString serviceDirectory;
-    for (const auto& origin : {QCoreApplication::applicationDirPath(),QDir::currentPath()}) {
-        QDir directory(origin);
-        for (int depth = 0; depth < 7; ++depth) {
-            const QString candidate = directory.filePath("pythonAiService");
-            if (QFileInfo::exists(QDir(candidate).filePath("vision_worker.py"))) {
-                serviceDirectory = candidate;
-                break;
+    QStringList arguments;
+    if (QFileInfo::exists(executable)) {
+        serviceDirectory = bundledDirectory;
+    } else if (!QFileInfo::exists(QDir(applicationDirectory).filePath("package-manifest.json"))) {
+        for (const auto& origin : {applicationDirectory,QDir::currentPath()}) {
+            QDir directory(origin);
+            for (int depth = 0; depth < 7; ++depth) {
+                const QString candidate = directory.filePath("pythonAiService");
+                if (QFileInfo::exists(QDir(candidate).filePath("vision_worker.py"))) {
+                    serviceDirectory = candidate;
+                    break;
+                }
+                if (!directory.cdUp()) break;
             }
-            if (!directory.cdUp()) break;
+            if (!serviceDirectory.isEmpty()) break;
         }
-        if (!serviceDirectory.isEmpty()) break;
+        executable = QDir(serviceDirectory).filePath(".venv/Scripts/python.exe");
+        arguments = {"-u", "-X", "utf8", QDir(serviceDirectory).filePath("vision_worker.py")};
     }
-    const QString python = QDir(serviceDirectory).filePath(".venv/Scripts/python.exe");
-    if (serviceDirectory.isEmpty() || !QFileInfo::exists(python) || !QDir().mkpath(logDirectory)) {
+    if (serviceDirectory.isEmpty() || !QFileInfo::exists(executable) || !QDir().mkpath(logDirectory)) {
         emit message(QStringLiteral("本地视觉运行环境或日志目录不可用；会议与服务器问答仍可使用"));
         return {};
     }
@@ -57,7 +66,8 @@ QUrl LocalVisionService::start(const QString& logDirectory)
     process.setWorkingDirectory(serviceDirectory);
     process.setStandardOutputFile(QDir(logDirectory).filePath(prefix+".out.log"));
     process.setStandardErrorFile(QDir(logDirectory).filePath(prefix+".err.log"));
-    process.start(python,{"-u","-X","utf8",QDir(serviceDirectory).filePath("vision_worker.py"),"--port",QString::number(port)});
+    arguments << "--port" << QString::number(port);
+    process.start(executable, arguments);
     return address;
 }
 

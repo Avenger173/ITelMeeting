@@ -12,6 +12,8 @@ systemctl is-active mysql smartmeet-go-signal smartmeet-livekit smartmeet-ai sma
 
 ## 客户端
 
+本地 Release 目录包的生成与使用见 [Windows 测试包](../deploy/windows/README.md)：包含视觉模块的包可直接双击运行，不需要额外安装 Python；仍须先启动服务端。下面是源码开发启动方式。
+
 1. 完成 [Windows 构建](../rtc/README.md)，配置客户端能访问的业务和 RTC 地址，不把服务器的 `127.0.0.1` 填成客户端远程地址。
 2. 在配置的 `[ai]` 保持 `assistant_transport=server`。该模式通过已认证业务连接调用共享服务，不在客户端填写平台 LLM Key。
 3. 已有开发构建可在项目根目录执行：
@@ -42,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\rtc\run-local.ps1
 
 美颜和 RNNoise 使用本机 C++ 处理。虚拟背景 / YOLO 在首次需要时由客户端自动拉起独立本地进程，不弹终端；每个客户端使用独立回环端口，关闭一个不会中断另一个。关闭会议窗口时正常回收，进程也监测控制管道断开以退出；日志默认 `D:/SmartMeetData/Logs/Vision`。
 
-源码运行仍须先安装 `pythonAiService/.venv` 与本地视觉模型；发行打包也须带上对应运行环境，不能只复制一个 exe。视觉专用 `vision_service.ini` 不含平台 Key，自动进程会清除继承的模型密钥并禁用 LLM。缺少视觉环境只影响视觉效果，不影响会议和服务器问答。可用 `[ai] vision_auto_start=false` 切回开发人员手动管理，详见 [AI 服务说明](../pythonAiService/README.md)。
+源码运行仍须先安装 `pythonAiService/.venv` 与本地视觉模型；`--with-vision` 测试包使用随包冻结的独立视觉运行时，不依赖开发机虚拟环境，也不向父目录寻找 Python。不能只复制一个 exe。视觉专用 `vision_service.ini` 不含平台 Key，自动进程会清除继承的模型密钥并禁用 LLM。缺少视觉环境只影响视觉效果，不影响会议和服务器问答。可用 `[ai] vision_auto_start=false` 切回开发人员手动管理，详见 [AI 服务说明](../pythonAiService/README.md)。
 
 `run-local-services.ps1` 仅为开发人员保留，用于本机调试 Python 服务，不是普通用户的入会步骤。
 
