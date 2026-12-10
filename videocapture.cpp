@@ -1,5 +1,6 @@
 ﻿#include "videocapture.h"
 
+#include "gpubeautyprocessor.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -27,15 +28,8 @@ static bool bgrMatToRgbImage(const cv::Mat &frame, QImage *out)
     QImage img(frame.cols, frame.rows, QImage::Format_RGB888);
     if (img.isNull()) return false;
 
-    for (int y = 0; y < frame.rows; ++y) {
-        const uchar *src = frame.ptr<uchar>(y);
-        uchar *dst = img.scanLine(y);
-        for (int x = 0; x < frame.cols; ++x) {
-            dst[3 * x + 0] = src[3 * x + 2];
-            dst[3 * x + 1] = src[3 * x + 1];
-            dst[3 * x + 2] = src[3 * x + 0];
-        }
-    }
+    cv::Mat destination(img.height(), img.width(), CV_8UC3, img.bits(), img.bytesPerLine());
+    cv::cvtColor(frame, destination, cv::COLOR_BGR2RGB);
 
     *out = img;
     return true;
@@ -259,8 +253,8 @@ static void applySlimFaceWarp(cv::Mat &img, const std::vector<cv::Rect> &faces, 
 
 } // namespace
 
-VideoCapture::VideoCapture(QObject *parent)
-    : QObject{parent}, running(false)
+VideoCapture::VideoCapture(QObject *parent, bool initializeGpu)
+    : QObject{parent}, running(false), preferGpuBeauty(initializeGpu), beautyGpu(std::make_unique<GpuBeautyProcessor>(initializeGpu))
 {}
 
 VideoCapture::~VideoCapture()
@@ -324,6 +318,7 @@ void VideoCapture::captureLoop()
     // 输出节流（默认 30fps，可动态调整）
     qint64 lastSend = 0;    //初始化 lastSend 记录上一次发送帧的时间戳，用于帧率控制
     quint64 appliedSourceRevision = 0;
+    QString reportedBeautyBackend;
 
     while (running) {
         QImage img;
@@ -336,6 +331,8 @@ void VideoCapture::captureLoop()
         bool beautyOn = false;
         int beautyLv = 0;
         int beautySty = 0;
+        BeautySettings customSettings;
+        bool preferGpu = true;
         bool virtualBgOn = false;
         QString virtualBgMode = QStringLiteral("off");
         QColor virtualBgColor = QColor(QStringLiteral("#ddebff"));
@@ -354,6 +351,8 @@ void VideoCapture::captureLoop()
             beautyOn = beautyEnabled;
             beautyLv = beautyLevel;
             beautySty = beautyStyle;
+            customSettings = customBeauty;
+            preferGpu = preferGpuBeauty;
             virtualBgOn = virtualBackgroundEnabled;
             virtualBgMode = virtualBackgroundMode;
             virtualBgColor = virtualBackgroundColor;
@@ -368,8 +367,11 @@ void VideoCapture::captureLoop()
         // 美颜会消耗CPU，重度美颜降低帧率避免卡顿
         if (mode == CaptureMode::Camera && beautyOn && beautyLv > 0 && beautySty > 0) {
             // 重度美颜样式进一步限帧，避免 CPU 峰值导致整体卡顿。
-            if (beautySty >= 5) effectiveFps = std::min(effectiveFps, 18);
-            else if (beautySty == 4) effectiveFps = std::min(effectiveFps, 24);
+            if (beautySty == 5) effectiveFps = std::min(effectiveFps, 18);
+            else if (!preferGpu || beautyGpu->failed()) {
+                if (beautySty == 6) effectiveFps = std::min(effectiveFps, 18);
+                else if (beautySty == 4 || (beautySty == 7 && customSettings.smoothing > 0)) effectiveFps = std::min(effectiveFps, 24);
+            }
         }
         const int minIntervalMs = std::max(1, 1000 / std::max(1, effectiveFps));// 计算最小帧间隔（毫秒）
         // 未到发送间隔则休眠1ms，避免空循环占用CPU
@@ -396,7 +398,20 @@ void VideoCapture::captureLoop()
             }
 
             if (beautyOn && beautyLv > 0 && beautySty > 0) {
-                applyBeautyFilter(frame, beautySty, beautyLv);
+                const auto settings = beautySty == 7 ? customSettings.scaled(beautyLv) : BeautySettings::preset(beautySty, beautyLv);
+                const bool bypass = beautySty != 5 && !settings.active();
+                const bool gpuApplied = !bypass && beautySty != 5 && preferGpu && beautyGpu->process(frame, settings);
+                if (!gpuApplied && !bypass) {
+                    if (beautySty == 7) applyCustomBeautyCpu(frame, settings);
+                    else applyBeautyFilter(frame, beautySty, beautyLv);
+                }
+                const QString backend = bypass ? QStringLiteral("旁路：参数均为 0") : gpuApplied ? QStringLiteral("OpenGL：%1").arg(beautyGpu->description())
+                    : beautySty == 5 ? QStringLiteral("CPU：兼容瘦脸")
+                    : !preferGpu ? QStringLiteral("CPU：兼容模式") : QStringLiteral("CPU 回退：%1").arg(beautyGpu->description());
+                if (backend != reportedBeautyBackend) {
+                    reportedBeautyBackend = backend;
+                    emit beautyBackendChanged(backend);
+                }
             }
 
             if (virtualBgOn) {
@@ -495,6 +510,7 @@ void VideoCapture::captureLoop()
             emit captureSourceApplied(static_cast<int>(mode), frameSourceRevision);
         }
     }
+    beautyGpu->release();
 }
 
 // 延迟加载人脸级联模型，支持多路径回退
@@ -832,7 +848,17 @@ void VideoCapture::setBeautyLevel(int level)
 void VideoCapture::setBeautyStyle(int style)
 {
     QMutexLocker locker(&mutex);
-    beautyStyle = std::clamp(style, 0, 6);
+    beautyStyle = std::clamp(style, 0, 7);
+}
+
+void VideoCapture::setBeautyConfiguration(int style, int level, const BeautySettings& custom, bool preferGpu)
+{
+    QMutexLocker locker(&mutex);
+    beautyStyle = std::clamp(style, 0, 7);
+    beautyLevel = std::clamp(level, 0, 100);
+    beautyEnabled = beautyStyle > 0 && beautyLevel > 0;
+    customBeauty = custom.normalized();
+    preferGpuBeauty = preferGpu;
 }
 
 void VideoCapture::setVirtualBackgroundEnabled(bool on)

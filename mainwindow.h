@@ -3,6 +3,8 @@
 
 
 #include <QMainWindow>
+#include "beautysettings.h"
+class BeautySettingsDialog;
 class ClientSession;
 class QTextBrowser;
 #include <QJsonObject>
@@ -518,6 +520,9 @@ private:
     // 注意：保留原字面值，不改业务逻辑；仅补注释说明
     QString localBeautyMode = QStringLiteral("关闭"); // 当前美颜模式名（默认“关闭”）
     int localBeautyStyle = 0; // 0关 1自然 2清晰 3柔和 4磨皮 5瘦脸 6祛皱
+    BeautySettings localCustomBeauty = BeautySettings::preset(1, 100);
+    QPointer<BeautySettingsDialog> beautyDialog;
+    bool preferGpuBeauty = true;
     QSlider *beautyStrengthSlider = nullptr; // 强度滑条
     QLabel *beautyStrengthValueLabel = nullptr; // 强度数值标签
     QToolButton *whiteboardLockButton = nullptr; // 白板锁定按钮（放在此处是因为更多菜单共用）

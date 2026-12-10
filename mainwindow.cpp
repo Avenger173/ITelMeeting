@@ -1,5 +1,6 @@
 ﻿#include "mainwindow.h"
 #include "aiassistantdialog.h"
+#include "beautysettingsdialog.h"
 #include "apppaths.h"
 #include "clientsession.h"
 #include "avatarstore.h"
@@ -753,7 +754,10 @@ void MainWindow::on_startMeetingButton_clicked()
     currentPushUrl = rtcEnabled ? QString() : buildRtmpPublishUrl(selfStream);
 
     if (!videoWorker) {
-        videoWorker = new VideoCapture;
+        videoWorker = new VideoCapture(nullptr, preferGpuBeauty);
+        connect(videoWorker, &VideoCapture::beautyBackendChanged, this, [this](const QString& backend) {
+            if (!meetingStopped) appendRoomEvent(QStringLiteral("美颜处理：%1").arg(backend));
+        });
         videoThread = new QThread(this);
         videoThread->setObjectName("videoThread");
         videoWorker->moveToThread(videoThread);
@@ -1295,15 +1299,14 @@ void MainWindow::applyLocalVideoSource()
 // 将美颜参数同步到视频采集 worker
 void MainWindow::applyBeautyToWorker()
 {
+    if (beautyDialog) beautyDialog->setMasterStrength(localBeautyLevel);
     if(!videoWorker) return;
 
     const int level=qBound(0,localBeautyLevel,100);
     const int style=localBeautyStyle;
     // VideoCapture::captureLoop 常驻，无事件循环，QueuedConnection 可能不生效。
     // 这些 setter 内部都有 mutex，直接调用即可线程安全。
-    videoWorker->setBeautyStyle(style);
-    videoWorker->setBeautyLevel(level);
-    videoWorker->setBeautyEnabled(level>0&&style>0);
+    videoWorker->setBeautyConfiguration(style, level, localCustomBeauty, preferGpuBeauty);
 }
 
 void MainWindow::applyAudioDenoiseToWorker()
@@ -1720,6 +1723,7 @@ void MainWindow::setBeautyMode(const QString &modeName, int level)
         else if(modeName=="磨皮") localBeautyStyle=4;
         else if(modeName=="瘦脸") localBeautyStyle=5;
         else if(modeName=="祛皱") localBeautyStyle=6;
+        else if(modeName=="自定义") localBeautyStyle=7;
         else localBeautyStyle=1;
 
         localBeautyLevel=qBound(1,finalLevel,100);
@@ -3187,6 +3191,8 @@ void MainWindow::setupSignalUi()
 // 初始化底部菜单（美颜、更多、自控动作）
 void MainWindow::setupBottomMenus()//聊天面板入口
 {
+    QSettings beautyConfiguration(AppPaths::configFile(), QSettings::IniFormat);
+    preferGpuBeauty = beautyConfiguration.value("beauty/backend", "auto").toString().trimmed().toLower() != "cpu";
     beautyStrengthSlider=findChild<QSlider*>("beautyStrengthSlider");
     beautyStrengthValueLabel=findChild<QLabel*>("beautyStrengthValueLabel");
     if(beautyStrengthSlider){
@@ -3202,6 +3208,7 @@ void MainWindow::setupBottomMenus()//聊天面板入口
         connect(beautyStrengthSlider,&QSlider::valueChanged,this,[this](int v){
             const int vv=qBound(0,v,100);
             localBeautyLevel=vv;
+            if (beautyDialog) beautyDialog->setMasterStrength(vv);
             if(beautyStrengthValueLabel){
                 beautyStrengthValueLabel->setText(QString::number(vv));
             }
@@ -3214,6 +3221,31 @@ void MainWindow::setupBottomMenus()//聊天面板入口
     auto *beautyBtn = findChild<QToolButton*>("beautyMenuButton");
     if (beautyBtn && !beautyBtn->menu()) {
         auto *beautyMenu = new QMenu(beautyBtn);
+        auto* advanced = beautyMenu->addAction(QStringLiteral("美颜面板…"));
+        advanced->setObjectName("openBeautyPanelAction");
+        beautyMenu->addSeparator();
+        connect(advanced, &QAction::triggered, this, [this] {
+            if (!beautyDialog) {
+                beautyDialog = new BeautySettingsDialog(this);
+                beautyDialog->setSettings(localCustomBeauty);
+                connect(beautyDialog.data(), &BeautySettingsDialog::settingsChanged, this, [this] {
+                    localCustomBeauty = beautyDialog->settings();
+                    if (localBeautyStyle != 7) setBeautyMode(QStringLiteral("自定义"), localBeautyLevel > 0 ? localBeautyLevel : 60);
+                    else applyBeautyToWorker();
+                });
+                connect(beautyDialog.data(), &BeautySettingsDialog::disableRequested, this, [this] { setBeautyMode(QStringLiteral("关闭"), 0); });
+                connect(beautyDialog.data(), &BeautySettingsDialog::masterStrengthChanged, this, [this](int strength) {
+                    if (localBeautyStyle == 0 && strength > 0) setBeautyMode(QStringLiteral("自定义"), strength);
+                    else {
+                        localBeautyLevel = strength;
+                        if (beautyStrengthSlider) beautyStrengthSlider->setValue(strength);
+                        applyBeautyToWorker();
+                    }
+                });
+            }
+            beautyDialog->setMasterStrength(localBeautyLevel);
+            beautyDialog->show(); beautyDialog->raise(); beautyDialog->activateWindow();
+        });
         auto *group=new QActionGroup(beautyMenu);
         group->setExclusive(true);
 
@@ -3248,6 +3280,12 @@ void MainWindow::setupBottomMenus()//聊天面板入口
         connect(skin,&QAction::triggered,this,[this](){setBeautyMode("磨皮",-1);});
         connect(slim,&QAction::triggered,this,[this](){setBeautyMode("瘦脸",-1);});
         connect(wrinkle,&QAction::triggered,this,[this](){setBeautyMode("祛皱",-1);});
+        connect(beautyMenu, &QMenu::aboutToShow, this, [this,group,off,natural,clear,soft,skin,slim,wrinkle] {
+            const QList<QAction*> presets = {off,natural,clear,soft,skin,slim,wrinkle};
+            group->setExclusive(false);
+            for (int index = 0; index < presets.size(); ++index) presets[index]->setChecked(localBeautyStyle == index);
+            group->setExclusive(true);
+        });
 
         beautyBtn->setMenu(beautyMenu);
     }

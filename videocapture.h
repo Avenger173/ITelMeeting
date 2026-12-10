@@ -10,6 +10,10 @@
 #include <atomic>
 #include <QDateTime>
 #include <opencv2/opencv.hpp>
+#include "beautysettings.h"
+#include <memory>
+
+class GpuBeautyProcessor;
 
 class VideoCapture : public QObject
 {
@@ -17,7 +21,7 @@ class VideoCapture : public QObject
 public:
     enum class CaptureMode { Camera = 0, Screen = 1 };
 
-    explicit VideoCapture(QObject *parent = nullptr);
+    explicit VideoCapture(QObject *parent = nullptr, bool initializeGpu = true);
     ~VideoCapture();
     bool open(int deviceIndex);
     void stop();
@@ -31,6 +35,7 @@ signals:
     void frameCaptured(const QImage &frame);
     void captureSourceApplied(int mode, quint64 revision);
     void segmentationFrameReady(const QImage &frame);
+    void beautyBackendChanged(const QString& description);
 
 public slots:
     void captureLoop();
@@ -41,6 +46,7 @@ public slots:
     void setBeautyEnabled(bool on);
     void setBeautyLevel(int level); // 0~100
     void setBeautyStyle(int style); // 0关 1自然 2清晰 3柔和 4磨皮 5瘦脸 6祛皱
+    void setBeautyConfiguration(int style, int level, const BeautySettings& custom, bool preferGpu);
     void setVirtualBackgroundEnabled(bool on);
     void setVirtualBackgroundMode(const QString &mode); // off/blur/color
     void setVirtualBackgroundColor(const QColor &color); // 纯色背景颜色
@@ -72,6 +78,9 @@ private:
     bool beautyEnabled = false;
     int beautyLevel = 0;
     int beautyStyle = 0;
+    BeautySettings customBeauty;
+    bool preferGpuBeauty = true;
+    std::unique_ptr<GpuBeautyProcessor> beautyGpu;
     bool virtualBackgroundEnabled = false;
     QString virtualBackgroundMode = QStringLiteral("off");
     QColor virtualBackgroundColor = QColor(QStringLiteral("#ddebff"));
