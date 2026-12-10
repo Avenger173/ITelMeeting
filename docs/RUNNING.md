@@ -10,6 +10,8 @@ systemctl is-active mysql smartmeet-go-signal smartmeet-livekit smartmeet-ai sma
 
 首次安装见 [业务服务](../golangSignaling/deploy/linux/README.md)、[媒体服务](../deploy/livekit/README.md) 和 [共享 AI](../deploy/linux/README.md)。虚拟机网络故障按 [Windows 网络恢复脚本](../deploy/windows/start-local-network.ps1) 排查；该脚本只用于开发环境且需要管理员权限。
 
+准备换机或迁往云端时，先用 [服务端迁移准备包](../deploy/linux/server-bundle.md) 归档固定版本程序和源码、检查目标环境。工具只做构建/校验/解包，不改运行中的服务；公网地址、TLS/TURN 和正式数据导入须另行确认。
+
 ## 客户端
 
 本地 Release 目录包的生成与使用见 [Windows 测试包](../deploy/windows/README.md)：包含视觉模块的包可直接双击运行，不需要额外安装 Python；仍须先启动服务端。下面是源码开发启动方式。
