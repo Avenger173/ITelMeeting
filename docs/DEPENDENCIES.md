@@ -16,4 +16,6 @@ python .\third_party\rnnoise\fetch_model.py
 
 ## 视觉与语音模型
 
+关键点轮廓效果使用 C++ OpenCV DNN，手动准备 [YuNet / Face Mesh 资源](../models/face/README.md)，约2.7 MB，包含上游许可和固定摘要。它与 Python 分割/YOLO 服务独立，模型缺失时轮廓效果旁路；不新增服务端负载，也不等同人脸身份识别。
+
 人像分割、YOLO 模型由 [本地 AI 服务](../pythonAiService/README.md) 使用；SenseVoice 与 Silero VAD 的版本、固定摘要、许可与安装见 [语音服务](../pythonMeetingService/README.md)。模型许可和可用性需单独核对，不因开源客户端代码而自动获得任意商业使用权限。

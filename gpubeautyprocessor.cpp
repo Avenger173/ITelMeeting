@@ -90,6 +90,38 @@ void main() {
 }
 )";
 
+const char* warpShader = R"(
+#version 120
+uniform sampler2D sourceTexture;
+uniform vec2 pixelSize;
+uniform vec2 faceCenter;
+uniform vec2 cheeks[4];
+uniform vec2 eyes[2];
+uniform float eyeRadii[2];
+uniform float faceWidth;
+uniform float slim;
+uniform float enlarge;
+varying vec2 coordinate;
+void main() {
+    vec2 position = coordinate / pixelSize - vec2(0.5);
+    vec2 axis = normalize(eyes[1] - eyes[0]);
+    float radius = faceWidth * 0.20;
+    for (int index = 0; index < 4; ++index) {
+        float amount = max(0.0, 1.0 - distance(position, cheeks[index]) / radius);
+        float lateral = dot(cheeks[index] - faceCenter, axis);
+        position += axis * lateral * slim * 0.09 * amount * amount;
+    }
+    for (int index = 0; index < 2; ++index) {
+        if (eyeRadii[index] > 0.0) {
+            vec2 relative = position - eyes[index];
+            float amount = max(0.0, 1.0 - length(relative) / eyeRadii[index]);
+            position = eyes[index] + relative * (1.0 - enlarge * 0.16 * amount * amount);
+        }
+    }
+    gl_FragColor = texture2D(sourceTexture, (position + vec2(0.5)) * pixelSize);
+}
+)";
+
 float smoothStep(float lower, float upper, float value) {
     const float fraction = std::clamp((value - lower) / (upper - lower), 0.0f, 1.0f);
     return fraction * fraction * (3.0f - 2.0f * fraction);
@@ -99,8 +131,8 @@ float smoothStep(float lower, float upper, float value) {
 struct GpuBeautyProcessor::State {
     QPointer<QOffscreenSurface> surface;
     std::unique_ptr<QOpenGLContext> context;
-    std::unique_ptr<QOpenGLShaderProgram> smoothingProgram, compositeProgram;
-    std::unique_ptr<QOpenGLFramebufferObject> horizontal, vertical, output;
+    std::unique_ptr<QOpenGLShaderProgram> smoothingProgram, compositeProgram, warpProgram;
+    std::unique_ptr<QOpenGLFramebufferObject> horizontal, vertical, output, warped;
     GLuint texture = 0;
     QSize size;
     QString renderer;
@@ -129,9 +161,10 @@ struct GpuBeautyProcessor::State {
         }
         smoothingProgram = std::make_unique<QOpenGLShaderProgram>();
         compositeProgram = std::make_unique<QOpenGLShaderProgram>();
-        for (auto* program : {smoothingProgram.get(), compositeProgram.get()}) {
+        warpProgram = std::make_unique<QOpenGLShaderProgram>();
+        for (auto* program : {smoothingProgram.get(), compositeProgram.get(), warpProgram.get()}) {
             if (!program->addShaderFromSourceCode(QOpenGLShader::Vertex, vertexShader)
-                || !program->addShaderFromSourceCode(QOpenGLShader::Fragment, program == smoothingProgram.get() ? smoothShader : compositeShader)
+                || !program->addShaderFromSourceCode(QOpenGLShader::Fragment, program == smoothingProgram.get() ? smoothShader : program == warpProgram.get() ? warpShader : compositeShader)
                 || !program->link()) { error = QStringLiteral("美颜着色器编译失败"); return false; }
         }
         functions->glGenTextures(1, &texture);
@@ -149,6 +182,7 @@ struct GpuBeautyProcessor::State {
         context->functions()->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
         if (requested.width() > maximum || requested.height() > maximum) return false;
         horizontal = std::make_unique<QOpenGLFramebufferObject>(requested);
+        warped.reset();
         vertical = std::make_unique<QOpenGLFramebufferObject>(requested);
         output = std::make_unique<QOpenGLFramebufferObject>(requested);
         if (!horizontal->isValid() || !vertical->isValid() || !output->isValid()) return false;
@@ -199,8 +233,8 @@ GpuBeautyProcessor::~GpuBeautyProcessor() {
 void GpuBeautyProcessor::release() {
     if (!state->context) return;
     const bool current = state->surface && state->context->makeCurrent(state->surface);
-    state->output.reset(); state->vertical.reset(); state->horizontal.reset();
-    state->compositeProgram.reset(); state->smoothingProgram.reset();
+    state->warped.reset(); state->output.reset(); state->vertical.reset(); state->horizontal.reset();
+    state->warpProgram.reset(); state->compositeProgram.reset(); state->smoothingProgram.reset();
     if (current && state->texture) state->context->functions()->glDeleteTextures(1, &state->texture);
     state->texture = 0;
     state->size = {};
@@ -211,7 +245,7 @@ void GpuBeautyProcessor::release() {
 bool GpuBeautyProcessor::failed() const { return !state->error.isEmpty(); }
 QString GpuBeautyProcessor::description() const { return failed() ? state->error : state->renderer; }
 
-bool GpuBeautyProcessor::process(cv::Mat& frame, const BeautySettings& requested) {
+bool GpuBeautyProcessor::process(cv::Mat& frame, const BeautySettings& requested, const FaceGeometry& face) {
     if (frame.empty() || frame.type() != CV_8UC3) return false;
     const auto settings = requested.normalized();
     if (!settings.active()) return true;
@@ -228,6 +262,29 @@ bool GpuBeautyProcessor::process(cv::Mat& frame, const BeautySettings& requested
     functions->glActiveTexture(GL_TEXTURE0);
     functions->glBindTexture(GL_TEXTURE_2D, state->texture);
     functions->glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame.cols, frame.rows, GL_BGR, GL_UNSIGNED_BYTE, packed.data);
+    GLuint source = state->texture;
+    if (settings.geometryActive() && face.usable()) {
+        if (!state->warped) state->warped = std::make_unique<QOpenGLFramebufferObject>(state->size);
+        if (!state->warped->isValid()) { state->error = QStringLiteral("轮廓帧缓冲不可用"); release(); return false; }
+        functions->glBindTexture(GL_TEXTURE_2D, state->texture);
+        auto& warp = *state->warpProgram;
+        warp.bind();
+        const auto pixels = [&](const cv::Point2f& point) { return QVector2D(point.x * frame.cols, point.y * frame.rows); };
+        warp.setUniformValue("sourceTexture", 0);
+        warp.setUniformValue("pixelSize", QVector2D(1.0f / frame.cols, 1.0f / frame.rows));
+        warp.setUniformValue("faceCenter", pixels(face.center));
+        warp.setUniformValue("faceWidth", face.faceWidth * frame.cols);
+        warp.setUniformValue("slim", settings.slimFace / 100.0f);
+        warp.setUniformValue("enlarge", settings.eyeEnlarge / 100.0f);
+        for (int index = 0; index < 4; ++index) warp.setUniformValue(qPrintable(QString("cheeks[%1]").arg(index)), pixels(face.cheeks[index]));
+        for (int index = 0; index < 2; ++index) {
+            warp.setUniformValue(qPrintable(QString("eyes[%1]").arg(index)), pixels(face.eyes[index]));
+            warp.setUniformValue(qPrintable(QString("eyeRadii[%1]").arg(index)), face.eyeRadii[index] * frame.cols);
+        }
+        state->draw(warp, *state->warped);
+        warp.release(); source = state->warped->texture();
+        functions->glBindTexture(GL_TEXTURE_2D, source);
+    }
     auto& smooth = *state->smoothingProgram;
     smooth.bind();
     smooth.setUniformValue("sourceTexture", 0);
@@ -240,7 +297,7 @@ bool GpuBeautyProcessor::process(cv::Mat& frame, const BeautySettings& requested
     smooth.release();
     auto& composite = *state->compositeProgram;
     composite.bind();
-    functions->glBindTexture(GL_TEXTURE_2D, state->texture);
+    functions->glBindTexture(GL_TEXTURE_2D, source);
     functions->glActiveTexture(GL_TEXTURE1);
     functions->glBindTexture(GL_TEXTURE_2D, state->vertical->texture());
     composite.setUniformValue("sourceTexture", 0);
@@ -269,7 +326,7 @@ bool GpuBeautyProcessor::process(cv::Mat& frame, const BeautySettings& requested
 void applyCustomBeautyCpu(cv::Mat& frame, const BeautySettings& requested) {
     if (frame.empty() || frame.type() != CV_8UC3) return;
     const auto settings = requested.normalized();
-    if (!settings.active()) return;
+    if (!settings.colorActive()) return;
     cv::Mat softened;
     if (settings.smoothing) {
         cv::Mat small, filtered;

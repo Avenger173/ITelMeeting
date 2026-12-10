@@ -36,6 +36,7 @@ signals:
     void captureSourceApplied(int mode, quint64 revision);
     void segmentationFrameReady(const QImage &frame);
     void beautyBackendChanged(const QString& description);
+    void faceTrackingStatusChanged(const QString& status);
 
 public slots:
     void captureLoop();
@@ -81,6 +82,7 @@ private:
     BeautySettings customBeauty;
     bool preferGpuBeauty = true;
     std::unique_ptr<GpuBeautyProcessor> beautyGpu;
+    quint64 landmarkGeneration = 0;
     bool virtualBackgroundEnabled = false;
     QString virtualBackgroundMode = QStringLiteral("off");
     QColor virtualBackgroundColor = QColor(QStringLiteral("#ddebff"));

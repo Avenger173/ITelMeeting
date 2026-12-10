@@ -758,6 +758,11 @@ void MainWindow::on_startMeetingButton_clicked()
         connect(videoWorker, &VideoCapture::beautyBackendChanged, this, [this](const QString& backend) {
             if (!meetingStopped) appendRoomEvent(QStringLiteral("美颜处理：%1").arg(backend));
         });
+        connect(videoWorker, &VideoCapture::faceTrackingStatusChanged, this, [this](const QString& status) {
+            if (meetingStopped) return;
+            localFaceStatus = status;
+            if (beautyDialog) beautyDialog->setFaceStatus(status);
+        });
         videoThread = new QThread(this);
         videoThread->setObjectName("videoThread");
         videoWorker->moveToThread(videoThread);
@@ -1022,6 +1027,8 @@ void MainWindow::on_stopMeetingButton_clicked()
         return;
     }
     meetingStopped = true;
+    localFaceStatus = QStringLiteral("轮廓效果：会议已停止");
+    if (beautyDialog) beautyDialog->setFaceStatus(localFaceStatus);
     manualSignalDisconnect = true;
     resetSignalReconnectState();
     isPublishing = false;
@@ -1299,6 +1306,9 @@ void MainWindow::applyLocalVideoSource()
 // 将美颜参数同步到视频采集 worker
 void MainWindow::applyBeautyToWorker()
 {
+    if (localBeautyStyle != 7 || localBeautyLevel <= 0 || !localCustomBeauty.geometryActive()) localFaceStatus = QStringLiteral("轮廓效果：未启用");
+    else if (!videoWorker) localFaceStatus = QStringLiteral("轮廓效果：开启摄像头后准备定位");
+    if (beautyDialog) beautyDialog->setFaceStatus(localFaceStatus);
     if (beautyDialog) beautyDialog->setMasterStrength(localBeautyLevel);
     if(!videoWorker) return;
 
@@ -3244,6 +3254,7 @@ void MainWindow::setupBottomMenus()//聊天面板入口
                 });
             }
             beautyDialog->setMasterStrength(localBeautyLevel);
+            beautyDialog->setFaceStatus(localFaceStatus);
             beautyDialog->show(); beautyDialog->raise(); beautyDialog->activateWindow();
         });
         auto *group=new QActionGroup(beautyMenu);
@@ -3255,7 +3266,7 @@ void MainWindow::setupBottomMenus()//聊天面板入口
         auto *soft = beautyMenu->addAction("柔和");
         beautyMenu->addSeparator();
         auto *skin = beautyMenu->addAction("磨皮");
-        auto *slim = beautyMenu->addAction("瘦脸");
+        auto *slim = beautyMenu->addAction("瘦脸（旧兼容）");
         auto *wrinkle = beautyMenu->addAction("祛皱");
 
         for(QAction *a : {off,natural,clear,soft,skin,slim,wrinkle}){

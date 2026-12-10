@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "files": {
+    "face_mesh.onnx": {"url": "https://github.com/yakhyo/mediapipe-face-mesh-onnx/releases/download/weights/face_mesh_Nx3x192x192.onnx", "bytes": 2466068, "sha256": "3ca77cf59c18e4da0eccb46695bf604683fa564253e3385892981a5c274fb10f"},
+    "yunet.onnx": {"url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", "bytes": 232589, "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"},
+    "mesh-LICENSE.txt": {"url": "https://raw.githubusercontent.com/yakhyo/mediapipe-face-mesh-onnx/3bdf1e0d100a4c709766c051a0c9e9cdab1fed62/LICENSE", "bytes": 11353, "sha256": "5be6cf80c710a3ec4fc2c269119b00ba714c58acb3cb1e0225a86e3d0c37084b"},
+    "yunet-LICENSE.txt": {"url": "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", "bytes": 1085, "sha256": "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958"}
+  }
+}

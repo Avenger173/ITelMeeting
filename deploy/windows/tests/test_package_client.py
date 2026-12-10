@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -99,6 +100,25 @@ class PackageTest(unittest.TestCase):
             (root / "app.exe").write_bytes(b"second")
             self.assertNotEqual(before["app.exe"]["sha256"], package.inventory(root)["app.exe"]["sha256"])
             self.assertNotIn("package-manifest.json", before)
+
+    def test_face_resources_are_pinned_and_include_both_licenses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source'
+            source.mkdir()
+            entries = {}
+            for name in ('face_mesh.onnx', 'yunet.onnx', 'mesh-LICENSE.txt', 'yunet-LICENSE.txt'):
+                resource = source / name
+                resource.write_bytes(b'fixture')
+                entries[name] = {'bytes': resource.stat().st_size, 'sha256': package.sha256(resource)}
+            manifest = root / 'manifest.json'
+            manifest.write_text(json.dumps({'format': 1, 'files': entries}))
+            package.copy_face_resources(root / 'valid', source, manifest)
+            self.assertTrue((root / 'valid/models/face/mesh-LICENSE.txt').is_file())
+            (source / 'face_mesh.onnx').write_bytes(b'corrupt')
+            with self.assertRaises(ValueError):
+                package.copy_face_resources(root / 'bad', source, manifest)
+            self.assertFalse((root / 'bad').exists())
 
 
 if __name__ == "__main__":

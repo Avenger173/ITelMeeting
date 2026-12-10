@@ -7,6 +7,9 @@
 #include <QSlider>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
+#include <QScrollArea>
+#include <QScreen>
+#include <QGuiApplication>
 
 BeautySettingsDialog::BeautySettingsDialog(QWidget* parent) : QDialog(parent, Qt::Window)
 {
@@ -44,8 +47,8 @@ BeautySettingsDialog::BeautySettingsDialog(QWidget* parent) : QDialog(parent, Qt
         setMasterStrength(strength);
         emit masterStrengthChanged(strength);
     });
-    const QStringList names = {QStringLiteral("磨皮"), QStringLiteral("肤色提亮"), QStringLiteral("红润"), QStringLiteral("清晰度"), QStringLiteral("滤镜强度")};
-    const QStringList identifiers = {"smoothingSlider", "whiteningSlider", "rosySlider", "sharpenSlider", "filterStrengthSlider"};
+    const QStringList names = {QStringLiteral("磨皮"), QStringLiteral("肤色提亮"), QStringLiteral("红润"), QStringLiteral("清晰度"), QStringLiteral("自然瘦脸"), QStringLiteral("大眼"), QStringLiteral("滤镜强度")};
+    const QStringList identifiers = {"smoothingSlider", "whiteningSlider", "rosySlider", "sharpenSlider", "slimFaceSlider", "eyeEnlargeSlider", "filterStrengthSlider"};
     for (int index = 0; index < int(sliders.size()); ++index) {
         auto* row = new QWidget(this);
         auto* rowLayout = new QHBoxLayout(row);
@@ -66,12 +69,25 @@ BeautySettingsDialog::BeautySettingsDialog(QWidget* parent) : QDialog(parent, Qt
     filterSelector = new QComboBox(this);
     filterSelector->setObjectName("beautyFilterSelector");
     filterSelector->addItems({QStringLiteral("原色（无滤镜）"), QStringLiteral("暖调奶油"), QStringLiteral("清透冷调"), QStringLiteral("通透质感"), QStringLiteral("复古胶片")});
-    form->insertRow(5, QStringLiteral("色彩风格"), filterSelector);
+    form->insertRow(7, QStringLiteral("色彩风格"), filterSelector);
     connect(filterSelector, &QComboBox::currentIndexChanged, this, [this] { if (!updating) emit settingsChanged(); });
-    layout->addLayout(form);
+    auto* parameters = new QWidget(this);
+    parameters->setLayout(form);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("beautyParametersScroll");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setMinimumHeight(140);
+    scroll->setMaximumHeight(440);
+    scroll->setWidget(parameters);
+    layout->addWidget(scroll, 1);
     masterLabel = new QLabel(this);
     masterLabel->setWordWrap(true);
     layout->addWidget(masterLabel);
+    faceStatus = new QLabel(QStringLiteral("轮廓效果：未启用（仅单人正脸；多人、丢脸时自动暂停）"), this);
+    faceStatus->setObjectName("faceTrackingStatus");
+    faceStatus->setWordWrap(true);
+    layout->addWidget(faceStatus);
     auto* actions = new QHBoxLayout;
     auto* reset = new QPushButton(QStringLiteral("恢复自然参数"), this);
     auto* disable = new QPushButton(QStringLiteral("关闭美颜"), this);
@@ -88,14 +104,15 @@ BeautySettingsDialog::BeautySettingsDialog(QWidget* parent) : QDialog(parent, Qt
     ensurePolished();
     layout->activate();
     const int contentHeight = layout->hasHeightForWidth() ? layout->totalHeightForWidth(460) : layout->sizeHint().height();
-    resize(460, std::max(contentHeight, minimumSizeHint().height()) + 12);
+    const int available = QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->availableGeometry().height() - 80 : 800;
+    resize(460, std::min(std::max(contentHeight, minimumSizeHint().height()) + 12, std::max(available, minimumSizeHint().height())));
 }
 
 void BeautySettingsDialog::setSettings(const BeautySettings& requested)
 {
     updating = true;
     const auto values = requested.normalized();
-    const std::array<int, 5> levels = {values.smoothing, values.whitening, values.rosy, values.sharpen, values.filterStrength};
+    const std::array<int, 7> levels = {values.smoothing, values.whitening, values.rosy, values.sharpen, values.slimFace, values.eyeEnlarge, values.filterStrength};
     for (int index = 0; index < int(sliders.size()); ++index) sliders[index]->setValue(levels[index]);
     filterSelector->setCurrentIndex(values.filter);
     updating = false;
@@ -103,8 +120,10 @@ void BeautySettingsDialog::setSettings(const BeautySettings& requested)
 
 BeautySettings BeautySettingsDialog::settings() const
 {
-    return {sliders[0]->value(), sliders[1]->value(), sliders[2]->value(), sliders[3]->value(), filterSelector->currentIndex(), sliders[4]->value()};
+    return {sliders[0]->value(), sliders[1]->value(), sliders[2]->value(), sliders[3]->value(), filterSelector->currentIndex(), sliders[6]->value(), sliders[4]->value(), sliders[5]->value()};
 }
+
+void BeautySettingsDialog::setFaceStatus(const QString& status) { faceStatus->setText(status); }
 
 void BeautySettingsDialog::setMasterStrength(int strength)
 {

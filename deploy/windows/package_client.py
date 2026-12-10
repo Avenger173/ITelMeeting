@@ -106,6 +106,23 @@ def sha256(path):
         return hashlib.file_digest(contents, "sha256").hexdigest()
 
 
+def copy_face_resources(destination, source, manifest_path=None):
+    manifest_path = manifest_path or ROOT / "models/face/manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected_names = {"face_mesh.onnx", "yunet.onnx", "mesh-LICENSE.txt", "yunet-LICENSE.txt"}
+    if manifest.get("format") != 1 or set(manifest.get("files", {})) != expected_names:
+        raise ValueError("Face resource manifest is incomplete")
+    for name, expected in manifest["files"].items():
+        resource = source / name
+        if resource.is_symlink() or not resource.is_file() or resource.stat().st_size != expected["bytes"] or sha256(resource) != expected["sha256"]:
+            raise ValueError("Face resources missing or invalid; run python models/face/fetch_models.py")
+    target = destination / "models/face"
+    target.mkdir(parents=True)
+    for name in expected_names:
+        shutil.copy2(source / name, target / name)
+    shutil.copy2(manifest_path, target / "manifest.json")
+
+
 def inventory(directory):
     return {path.relative_to(directory).as_posix(): {"bytes": path.stat().st_size,
                                                     "sha256": sha256(path)}
@@ -173,6 +190,7 @@ def main():
     parser = argparse.ArgumentParser(description="Build an isolated Windows x64 Release test package without server secrets")
     parser.add_argument("--server-host", required=True, type=validate_host)
     parser.add_argument("--with-vision", action="store_true")
+    parser.add_argument("--with-face-effects", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "packages")
     parser.add_argument("--build-directory", type=Path, default=ROOT / "build/webrtc/qt-main-release")
@@ -213,6 +231,8 @@ def main():
     if arguments.with_vision:
         print("Freezing the local vision runtime (no developer venv or API configuration)...", flush=True)
         shutil.copytree(freeze_vision(arguments, work, environment, log), stage / "vision")
+    if arguments.with_face_effects:
+        copy_face_resources(stage, ROOT / "models/face")
     (stage / "smartmeet.ini").write_text(client_config(arguments.server_host, arguments.with_vision), encoding="utf-8")
     (stage / "qt.conf").write_text("[Paths]\nPrefix=.\nPlugins=.\n", encoding="utf-8")
     redist = Path(environment["VCToolsRedistDir"]) / "x64/Microsoft.VC143.CRT"
@@ -235,11 +255,13 @@ def main():
         "修改 smartmeet.ini 的信令地址可切换服务；本包仅用于局域网测试，公网须配置 WSS/TLS/TURN。\n"
         "录像与视觉日志默认 D:/SmartMeetData；没有 D 盘请先修改 smartmeet.ini。\n"
         f"本地视觉模块：{'已包含（自动启动，初次加载模型需等待）' if arguments.with_vision else '未包含（会议、美颜、降噪和服务器问答仍可使用）'}。\n"
+          f"关键点轮廓资源：{'已包含，开启美颜面板中的自然瘦脸/大眼使用' if arguments.with_face_effects else '未包含，基础美颜与滤镜仍可使用'}。\n"
         "本包为本地评估产物，公开发布前需完成第三方许可与模型授权核查。\n", encoding="utf-8-sig")
     check_payload(stage)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
     manifest = {"format": 1, "configuration": "Release", "architecture": "x64", "git_revision": revision,
+                "with_face_effects": arguments.with_face_effects,
                 "source_dirty": dirty, "with_vision": arguments.with_vision, "files": inventory(stage)}
     (stage / "package-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     destination = stage

@@ -44,6 +44,7 @@ set(PROJECT_SOURCES
     beautysettings.h
     beautysettingsdialog.cpp beautysettingsdialog.h
     gpubeautyprocessor.cpp gpubeautyprocessor.h
+    facegeometry.h facelandmarktracker.cpp facelandmarktracker.h
     avatarstore.cpp avatarstore.h
         main.cpp
         workbenchwindow.cpp

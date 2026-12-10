@@ -1,6 +1,7 @@
 #pragma once
 
 #include "beautysettings.h"
+#include "facegeometry.h"
 #include <QString>
 #include <memory>
 #include <opencv2/core.hpp>
@@ -11,7 +12,7 @@ public:
     ~GpuBeautyProcessor();
     GpuBeautyProcessor(const GpuBeautyProcessor&) = delete;
     GpuBeautyProcessor& operator=(const GpuBeautyProcessor&) = delete;
-    bool process(cv::Mat& frame, const BeautySettings& settings);
+    bool process(cv::Mat& frame, const BeautySettings& settings, const FaceGeometry& face = {});
     void release();
     bool failed() const;
     QString description() const;

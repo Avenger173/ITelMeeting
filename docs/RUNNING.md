@@ -46,6 +46,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\rtc\run-local.ps1
 
 会议底部「美颜 → 美颜面板」可独立调整磨皮、肤色提亮、红润、清晰度和色彩滤镜，默认优先使用 OpenGL，失败回退 CPU。底部强度条为总强度；只有摄像头画面处理，共享画面不加滤镜。配置 `[beauty] backend=cpu` 并重开客户端可强制兼容模式；不依赖 Python 或服务器。旧快捷预设保留，自定义参数暂只在当前会议窗口生命周期内保留。
 
+面板的自然瘦脸/大眼默认0，需要本地 [人脸模型资源](../models/face/README.md) 和 OpenGL；源码运行先手动准备模型，测试包构建加 `--with-face-effects`。开启后看面板的定位状态，单人正脸/小角度为当前范围；多人、丢脸、过期或 CPU 回退时轮廓效果暂停，基础美颜继续。模型安装后重开会议，不需重启 Ubuntu。
+
 美颜和 RNNoise 使用本机 C++ 处理。虚拟背景 / YOLO 在首次需要时由客户端自动拉起独立本地进程，不弹终端；每个客户端使用独立回环端口，关闭一个不会中断另一个。关闭会议窗口时正常回收，进程也监测控制管道断开以退出；日志默认 `D:/SmartMeetData/Logs/Vision`。
 
 源码运行仍须先安装 `pythonAiService/.venv` 与本地视觉模型；`--with-vision` 测试包使用随包冻结的独立视觉运行时，不依赖开发机虚拟环境，也不向父目录寻找 Python。不能只复制一个 exe。视觉专用 `vision_service.ini` 不含平台 Key，自动进程会清除继承的模型密钥并禁用 LLM。缺少视觉环境只影响视觉效果，不影响会议和服务器问答。可用 `[ai] vision_auto_start=false` 切回开发人员手动管理，详见 [AI 服务说明](../pythonAiService/README.md)。

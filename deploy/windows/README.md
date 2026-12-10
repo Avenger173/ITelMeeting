@@ -18,6 +18,7 @@ New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 
 - `--server-host` 仅接收 IPv4 / 域名，生成全新的非敏感 `smartmeet.ini`，不复制开发者配置。当前端口为 9001；局域网明文配置不能直接作为公网安全配置。
 - `--with-vision` 将视觉 helper、独立 Python 运行时及 `pythonAiService/models/` 下的人像分割、YOLO ONNX 模型一起打包。缺少模型立即失败；不下载模型，不打包训练环境、Torch、ASR 或 LLM 密钥。模型授权仍需单独核查。
+- `--with-face-effects` 独立包含 [人脸模型](../../models/face/README.md) 与两份许可，用于 C++ 本机自然瘦脸/大眼；不依赖 `--with-vision` 或 Python 运行时。先运行 `python models/face/fetch_models.py`；构建核对所有资源摘要，不自动下载。不包含时面板显示模型不可用，基础功能不受影响。
 - 不加该参数得到基础包：会议、服务器问答/转写、美颜、RNNoise 可用，虚拟背景和 YOLO 未包含，不自动寻找开发机 Python。
 - 自动构建 `build/webrtc/qt-main-release`，RTC 桥接始终独立使用 Release C ABI。只接受 Release + RTC 构建，递归检查 x64 DLL、延迟导入、缺失依赖及 Debug CRT；FFmpeg 使用项目自己的构建，不用 Qt 附带的精简版覆盖。
 - 默认产物在 `build/packages/`：完整目录、ZIP、SHA-256；构建日志位于同次 `*-work/`。每次使用新目录，不覆盖已有包；失败残留目录不代表成功，只使用成功命令返回且配套摘要文件存在的 ZIP。

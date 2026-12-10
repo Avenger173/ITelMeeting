@@ -523,6 +523,7 @@ private:
     BeautySettings localCustomBeauty = BeautySettings::preset(1, 100);
     QPointer<BeautySettingsDialog> beautyDialog;
     bool preferGpuBeauty = true;
+    QString localFaceStatus = QStringLiteral("轮廓效果：未启用");
     QSlider *beautyStrengthSlider = nullptr; // 强度滑条
     QLabel *beautyStrengthValueLabel = nullptr; // 强度数值标签
     QToolButton *whiteboardLockButton = nullptr; // 白板锁定按钮（放在此处是因为更多菜单共用）

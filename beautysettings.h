@@ -9,11 +9,13 @@ struct BeautySettings {
     int sharpen = 0;
     int filter = 0;
     int filterStrength = 50;
+    int slimFace = 0;
+    int eyeEnlarge = 0;
 
     BeautySettings normalized() const {
         return {std::clamp(smoothing, 0, 100), std::clamp(whitening, 0, 100),
                 std::clamp(rosy, 0, 100), std::clamp(sharpen, 0, 100),
-                std::clamp(filter, 0, 4), std::clamp(filterStrength, 0, 100)};
+                std::clamp(filter, 0, 4), std::clamp(filterStrength, 0, 100), std::clamp(slimFace, 0, 100), std::clamp(eyeEnlarge, 0, 100)};
     }
     BeautySettings scaled(int strength) const {
         auto settings = normalized();
@@ -23,13 +25,17 @@ struct BeautySettings {
         settings.rosy = settings.rosy * master / 100;
         settings.sharpen = settings.sharpen * master / 100;
         settings.filterStrength = settings.filterStrength * master / 100;
+        settings.slimFace = settings.slimFace * master / 100;
+        settings.eyeEnlarge = settings.eyeEnlarge * master / 100;
         return settings;
     }
-    bool active() const {
+    bool colorActive() const {
         const auto settings = normalized();
         return settings.smoothing || settings.whitening || settings.rosy || settings.sharpen
                || (settings.filter && settings.filterStrength);
     }
+    bool geometryActive() const { return slimFace > 0 || eyeEnlarge > 0; }
+    bool active() const { return colorActive() || geometryActive(); }
     static BeautySettings preset(int style, int strength) {
         BeautySettings settings;
         switch (style) {

@@ -1,6 +1,7 @@
 ﻿#include "videocapture.h"
 
 #include "gpubeautyprocessor.h"
+#include "facelandmarktracker.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -270,6 +271,7 @@ bool VideoCapture::open(int deviceIndex)
 
     QMutexLocker locker(&mutex);
     if (cap.isOpened()) cap.release();
+    ++landmarkGeneration;
     if (!cap.open(deviceIndex)) return false;
     running = true;
     return true;
@@ -300,6 +302,7 @@ bool VideoCapture::reopen(int deviceIndex)
     cap.release();
     if (!cap.open(deviceIndex)) return false;
     currentDeviceIndex = deviceIndex;
+    ++landmarkGeneration;
     return true;
 }
 
@@ -319,6 +322,9 @@ void VideoCapture::captureLoop()
     qint64 lastSend = 0;    //初始化 lastSend 记录上一次发送帧的时间戳，用于帧率控制
     quint64 appliedSourceRevision = 0;
     QString reportedBeautyBackend;
+    QString reportedFaceStatus;
+    FaceLandmarkTracker faceTracker;
+    bool trackingRequested = false;
 
     while (running) {
         QImage img;
@@ -333,6 +339,7 @@ void VideoCapture::captureLoop()
         int beautySty = 0;
         BeautySettings customSettings;
         bool preferGpu = true;
+        quint64 faceGeneration = 0;
         bool virtualBgOn = false;
         QString virtualBgMode = QStringLiteral("off");
         QColor virtualBgColor = QColor(QStringLiteral("#ddebff"));
@@ -353,6 +360,7 @@ void VideoCapture::captureLoop()
             beautySty = beautyStyle;
             customSettings = customBeauty;
             preferGpu = preferGpuBeauty;
+            faceGeneration = landmarkGeneration + sourceRevision;
             virtualBgOn = virtualBackgroundEnabled;
             virtualBgMode = virtualBackgroundMode;
             virtualBgColor = virtualBackgroundColor;
@@ -361,6 +369,14 @@ void VideoCapture::captureLoop()
             virtualBgRequestInterval = std::max(1, virtualBackgroundRequestInterval);
             virtualBgMask = latestVirtualBackgroundMask;
         }
+        const bool requestFace = mode == CaptureMode::Camera && beautyOn && beautyLv > 0 && beautySty == 7
+                                 && customSettings.scaled(beautyLv).geometryActive();
+        if (!requestFace && trackingRequested) faceTracker.reset();
+        trackingRequested = requestFace;
+        const auto reportFace = [&](const QString& status) {
+            if (status != reportedFaceStatus) { reportedFaceStatus = status; emit faceTrackingStatusChanged(status); }
+        };
+        if (!requestFace) reportFace(QStringLiteral("轮廓效果：未启用"));
 
          //动态帧率节流（核心优化点）
         int effectiveFps = fpsHint;
@@ -398,9 +414,22 @@ void VideoCapture::captureLoop()
             }
 
             if (beautyOn && beautyLv > 0 && beautySty > 0) {
-                const auto settings = beautySty == 7 ? customSettings.scaled(beautyLv) : BeautySettings::preset(beautySty, beautyLv);
+                auto settings = beautySty == 7 ? customSettings.scaled(beautyLv) : BeautySettings::preset(beautySty, beautyLv);
+                FaceGeometry face;
+                if (requestFace) {
+                    if (preferGpu && !beautyGpu->failed()) {
+                        faceTracker.submit(frame, faceGeneration);
+                        const auto observation = faceTracker.current(frame, faceGeneration);
+                        face = observation.geometry;
+                        reportFace(observation.status);
+                    } else {
+                        faceTracker.reset();
+                        reportFace(QStringLiteral("轮廓效果：需要可用的 OpenGL，基础美颜仍可用"));
+                    }
+                    if (!face.usable()) { settings.slimFace = 0; settings.eyeEnlarge = 0; }
+                }
                 const bool bypass = beautySty != 5 && !settings.active();
-                const bool gpuApplied = !bypass && beautySty != 5 && preferGpu && beautyGpu->process(frame, settings);
+                const bool gpuApplied = !bypass && beautySty != 5 && preferGpu && beautyGpu->process(frame, settings, face);
                 if (!gpuApplied && !bypass) {
                     if (beautySty == 7) applyCustomBeautyCpu(frame, settings);
                     else applyBeautyFilter(frame, beautySty, beautyLv);
@@ -510,6 +539,7 @@ void VideoCapture::captureLoop()
             emit captureSourceApplied(static_cast<int>(mode), frameSourceRevision);
         }
     }
+    faceTracker.stop();
     beautyGpu->release();
 }
 

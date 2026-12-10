@@ -1,5 +1,15 @@
 # 美颜处理验证
 
+## 关键点轮廓验证
+
+先运行 `python models/face/fetch_models.py` 准备固定版本模型。额外设置 `SMARTMEET_FACE_TEST_IMAGE` 为公开 [NASA astronaut 样例](https://github.com/scikit-image/scikit-image/blob/v0.22.0/skimage/data/astronaut.png)的本机绝对路径后运行同一测试程序；不打开真实摄像头、不保存个人图像。模型加载使用 Qt 文件读入内存，覆盖中文安装路径。
+
+新增自然瘦脸/大眼的参数、GPU 局部形变、缺失/无效关键点、缺模型、真实468点、单人/多人/无脸、换源、过期、异步回收与面板状态检查。未提供公开图时真实模型项明确跳过，不能据此声称已验模型。图与结果保留在构建目录，不打包发布。
+
+2026-12-10 第二轮：Release 与 Debug 均16项通过，另跳过旧色彩可选 benchmark。本机公开图 Release 首次加载/检测约61ms、5次热推理平均6ms；Debug 首次约290ms、热推理平均70ms。热推理只含该静态图的检测/关键点流程，不能推算完整会议 FPS；低优先级曾导致 Debug 工作线程超时，改为普通优先级后约69ms。180ms 过期保护未放宽，慢机仍会暂停轮廓效果，基础美颜继续。真实运动、遮挡、音画与虚拟背景并用仍需用户验收。
+
+## 基础美颜与色彩验证
+
 在 MSVC x64 环境中配置本目录的 CMake 工程，使用 Qt 6 Widgets/OpenGL/Test 与现有 OpenCV SDK；输出放在 `build/webrtc/beauty-checks`，不要开启真实摄像头。
 
 ```powershell

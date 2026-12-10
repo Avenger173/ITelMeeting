@@ -6,6 +6,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL Test)
 set(OPENCV_ROOT "D:/Opencv/opencv-4.8.0-windows/opencv/build" CACHE PATH "OpenCV SDK")
 add_executable(smartmeet_beauty_check test_beauty.cpp ../../gpubeautyprocessor.cpp ../../gpubeautyprocessor.h
     ../../beautysettingsdialog.cpp ../../beautysettingsdialog.h ../../beautysettings.h)
+target_sources(smartmeet_beauty_check PRIVATE ../../facelandmarktracker.cpp ../../facelandmarktracker.h)
 target_compile_features(smartmeet_beauty_check PRIVATE cxx_std_17)
 target_compile_options(smartmeet_beauty_check PRIVATE /utf-8)
 target_include_directories(smartmeet_beauty_check PRIVATE "${OPENCV_ROOT}/include")

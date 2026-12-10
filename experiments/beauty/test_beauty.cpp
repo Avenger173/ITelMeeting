@@ -1,5 +1,6 @@
 #include "../../gpubeautyprocessor.h"
 #include "../../beautysettingsdialog.h"
+#include "../../facelandmarktracker.h"
 #include <QtTest>
 #include <QComboBox>
 #include <QJsonArray>
@@ -10,7 +11,10 @@
 #include <QSlider>
 #include <QThread>
 #include <opencv2/imgproc.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <functional>
+#include <QImage>
+#include <QLabel>
 
 class BeautyWorker : public QThread {
 public:
@@ -165,8 +169,108 @@ private slots:
         QCOMPARE(changes.size(), 3);
         dialog.findChild<QPushButton*>("disableBeautyButton")->click();
         QCOMPARE(disabled.size(), 1);
+        dialog.findChild<QSlider*>("slimFaceSlider")->setValue(30);
+        dialog.findChild<QSlider*>("eyeEnlargeSlider")->setValue(35);
+        QCOMPARE(dialog.settings().slimFace, 30); QCOMPARE(dialog.settings().eyeEnlarge, 35);
+        dialog.setFaceStatus(QStringLiteral("轮廓效果：测试状态"));
+        QVERIFY(dialog.findChild<QLabel*>("faceTrackingStatus")->text().contains(QStringLiteral("测试状态")));
         dialog.show(); QTest::qWait(100);
         QVERIFY(dialog.grab().save(QCoreApplication::applicationDirPath() + "/beauty-panel.png"));
+    }
+
+    void geometryControlsAreBoundedAndRequireValidLandmarks() {
+        const auto settings = BeautySettings{0,0,0,0,0,0,200,-10}.normalized();
+        QCOMPARE(settings.slimFace, 100); QCOMPARE(settings.eyeEnlarge, 0);
+        QVERIFY(settings.active()); QVERIFY(!settings.scaled(0).active()); QVERIFY(!settings.colorActive());
+        cv::Mat frame = sample(128, 96), original = frame.clone();
+        GpuBeautyProcessor processor;
+        QVERIFY(processor.process(frame, settings));
+        QCOMPARE(cv::norm(frame, original, cv::NORM_INF), 0.0);
+        applyCustomBeautyCpu(frame, settings);
+        QCOMPARE(cv::norm(frame, original, cv::NORM_INF), 0.0);
+        FaceGeometry malformed; malformed.valid = true;
+        QVERIFY(!malformed.usable());
+        QVERIFY(processor.process(frame, settings, malformed));
+        QCOMPARE(cv::norm(frame, original, cv::NORM_INF), 0.0);
+    }
+
+    void gpuGeometryIsLocalizedAndHasAnOffBypass() {
+        FaceGeometry face;
+        face.valid = true; face.center = {0.5f, 0.5f}; face.faceWidth = 0.5f;
+        face.cheeks = {cv::Point2f(0.28f,0.55f), cv::Point2f(0.72f,0.55f), cv::Point2f(0.35f,0.68f), cv::Point2f(0.65f,0.68f)};
+        face.eyes = {cv::Point2f(0.4f,0.35f), cv::Point2f(0.6f,0.35f)};
+        face.eyeRadii = {0.065f,0.065f};
+        QVERIFY(face.usable());
+        cv::Mat frame = sample(320,240), original = frame.clone();
+        GpuBeautyProcessor processor;
+        QVERIFY(processor.process(frame, {0,0,0,0,0,0,90,90}, face));
+        QVERIFY(cv::norm(frame, original, cv::NORM_INF) > 5);
+        QCOMPARE(cv::norm(frame(cv::Rect(0,0,32,24)), original(cv::Rect(0,0,32,24)), cv::NORM_INF), 0.0);
+        frame = original.clone();
+        QVERIFY(processor.process(frame, {}, face));
+        QCOMPARE(cv::norm(frame, original, cv::NORM_INF), 0.0);
+        face.eyes[1] = face.eyes[0];
+        QVERIFY(!face.usable());
+    }
+
+    void missingFaceModelsNeverAffectBasicBeauty() {
+        FaceMeshEngine missing(QCoreApplication::applicationDirPath()+"/missing-face-models-fixture");
+        const auto result = missing.infer(sample(64,64));
+        QVERIFY(!result.geometry.valid);
+        QVERIFY(result.status.contains(QStringLiteral("不可用")));
+    }
+
+    void optionalRealModelsSingleMultipleAndLostFace() {
+        const QString path = qEnvironmentVariable("SMARTMEET_FACE_TEST_IMAGE");
+        if (path.isEmpty()) QSKIP("Set SMARTMEET_FACE_TEST_IMAGE to the public NASA fixture");
+        const cv::Mat image = cv::imread(path.toStdString());
+        QVERIFY(!image.empty());
+        FaceMeshEngine engine(FaceMeshEngine::modelDirectory());
+        QElapsedTimer timer; timer.start();
+        const auto face = engine.infer(image);
+        qInfo() << "First real detection/mesh ms:" << timer.elapsed() << face.status;
+        QVERIFY2(face.geometry.usable(), qPrintable(face.status));
+        timer.restart();
+        for (int iteration = 0; iteration < 5; ++iteration) QVERIFY(engine.infer(image).geometry.usable());
+        qInfo() << "Warm real inference average ms:" << timer.elapsed() / 5.0;
+        QVERIFY(FaceMeshEngine::matchesFrame(image, face));
+        QVERIFY(!FaceMeshEngine::matchesFrame(cv::Mat::zeros(image.size(), image.type()), face));
+        cv::Mat annotated = image.clone();
+        for (const auto& point : face.landmarks) cv::circle(annotated, cv::Point(int(point.x*image.cols),int(point.y*image.rows)),1,cv::Scalar(0,220,0));
+        QVERIFY(QImage(annotated.data, annotated.cols, annotated.rows, int(annotated.step), QImage::Format_BGR888).copy().save(QCoreApplication::applicationDirPath()+"/face-mesh-test.png"));
+        cv::Mat changed = image.clone();
+        GpuBeautyProcessor processor;
+        QVERIFY(processor.process(changed,{0,0,0,0,0,0,80,80},face.geometry));
+        QVERIFY(cv::norm(changed,image,cv::NORM_INF)>0);
+        QVERIFY(QImage(changed.data,changed.cols,changed.rows,int(changed.step),QImage::Format_BGR888).copy().save(QCoreApplication::applicationDirPath()+"/face-warp-test.png"));
+        const auto absent = engine.infer(cv::Mat::zeros(image.size(),image.type()));
+        QVERIFY(!absent.geometry.valid);
+        cv::Mat multiple; cv::hconcat(image,image,multiple);
+        const auto ambiguous = engine.infer(multiple);
+        QVERIFY2(!ambiguous.geometry.valid && ambiguous.status.contains(QStringLiteral("多人")),qPrintable(ambiguous.status));
+        FaceLandmarkTracker tracker;
+        timer.restart();
+        for (int iteration = 0; iteration < 40; ++iteration) tracker.submit(image,7);
+        qInfo() << "40 rate-limited submissions ms:" << timer.elapsed();
+        timer.restart();
+        bool ready = false;
+        FaceObservation observation;
+        while (timer.elapsed() < 10000) {
+            tracker.submit(image, 7);
+            observation = tracker.current(image, 7);
+            if (observation.geometry.usable()) { ready = true; break; }
+            QTest::qWait(30);
+        }
+        qInfo() << "Worker inference ms:" << observation.inferenceMs << observation.status;
+        QVERIFY2(ready, qPrintable(observation.status));
+        QVERIFY(!tracker.current(image, 8).geometry.valid);
+        QTest::qWait(220);
+        QVERIFY(!tracker.current(image, 7).geometry.valid);
+        tracker.reset();
+        QVERIFY(!tracker.current(image,7).geometry.valid);
+        tracker.submit(cv::Mat::zeros(image.size(),image.type()),9);
+        QVERIFY(!tracker.current(image,9).geometry.valid);
+        tracker.stop();
     }
 
     void optionalMeasuredRoundTripBenchmark() {
