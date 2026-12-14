@@ -84,7 +84,7 @@ class PackageTest(unittest.TestCase):
                 path.touch()
             (root / "smartmeet.ini").write_text(package.client_config("localhost", False), encoding="utf-8")
             package.check_payload(root)
-            for name in ("ai_service.ini", "signalserver.ini", "backup.sql", "private.log", "model.pt"):
+            for name in ("ai_service.ini", "signalserver.ini", "backup.sql", "private.log", "model.pt", "private.login-session"):
                 path = root / name
                 path.touch()
                 with self.subTest(name=name), self.assertRaises(ValueError):

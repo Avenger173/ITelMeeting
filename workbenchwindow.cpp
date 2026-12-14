@@ -202,6 +202,7 @@ WorkbenchWindow::WorkbenchWindow(QWidget* parent) : QMainWindow(parent)
     connect(logoutButton,&QPushButton::clicked,this,&WorkbenchWindow::logoutAccount);
     connect(session,&ClientSession::status,accountStatus,&QLabel::setText);
     connect(session,&ClientSession::stateChanged,this,&WorkbenchWindow::updateAccount);
+    connect(session,&ClientSession::loginFailed,profileDialog,&QDialog::show);
     connect(session,&ClientSession::message,archives,&MeetingArchiveWidget::receive);
     connect(archiveNavigation,&QPushButton::clicked,this,&WorkbenchWindow::openArchives);
     connect(archives,&MeetingArchiveWidget::request,this,[this](const QJsonObject& request){
@@ -218,7 +219,7 @@ WorkbenchWindow::WorkbenchWindow(QWidget* parent) : QMainWindow(parent)
     updateAccount();
     connect(AvatarStore::instance(),&AvatarStore::changed,this,[this](const QString&){accountButton->setIcon(AvatarStore::instance()->icon(session->user(),32));avatarPreview->setIcon(AvatarStore::instance()->icon(session->user(),56));});
     connect(session,&ClientSession::avatarSaveFinished,this,[this](bool,const QString& text){avatarPicker->setEnabled(session->ready());accountStatus->setText(text);});
-    QTimer::singleShot(0,profileDialog,&QDialog::show);
+    QTimer::singleShot(0,this,[this]{if(!session->restore())profileDialog->show();});
     connect(QApplication::clipboard(),&QClipboard::dataChanged,this,&WorkbenchWindow::checkClipboard);
     connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state){if(state==Qt::ApplicationActive)checkClipboard();});
     QTimer::singleShot(0,this,&WorkbenchWindow::checkClipboard);
@@ -289,7 +290,8 @@ void WorkbenchWindow::updateAccount()
     accountName->setVisible(!ready);accountPassword->setVisible(!ready);loginButton->setVisible(!ready);registerButton->setVisible(!ready);logoutButton->setVisible(ready);avatarPicker->setVisible(ready);avatarPicker->setEnabled(ready&&!session->savingAvatar());
     accountName->setEnabled(!ready);accountPassword->setEnabled(!ready);loginButton->setEnabled(!ready);registerButton->setEnabled(!ready);logoutButton->setEnabled(ready);
     archives->setExternal(ready,ready?session->user():QString());
-    if(ready){accountName->setText(session->user());accountPassword->clear();if(!accountWasReady){profileDialog->hide();pages->setCurrentIndex(0);}}accountWasReady=ready;
+    if(!session->user().isEmpty())accountName->setText(session->user());
+    if(ready){accountPassword->clear();if(!accountWasReady){profileDialog->hide();pages->setCurrentIndex(0);}}accountWasReady=ready;
 }
 void WorkbenchWindow::logoutAccount()
 {
@@ -298,6 +300,7 @@ void WorkbenchWindow::logoutAccount()
 void WorkbenchWindow::authenticate(bool registerFirst)
 {
     const QString user=accountName->text(),password=accountPassword->text();
+    if(!registerFirst&&password.isEmpty()&&session->restore(user.trimmed()))return;
     if(meetingWindow){auto* previous=meetingWindow.data();meetingWindow=nullptr;previous->close();delete previous;}
     session->login(user,password,registerFirst);
 }

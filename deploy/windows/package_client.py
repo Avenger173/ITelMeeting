@@ -134,7 +134,7 @@ def check_payload(directory):
     for path in directory.rglob("*"):
         if path.is_symlink():
             raise ValueError("Package must not contain symbolic links")
-        if path.name in forbidden or path.suffix.lower() in {".sql", ".pdb", ".log", ".pt", ".jpg"}:
+        if path.name in forbidden or path.suffix.lower() in {".sql", ".pdb", ".log", ".pt", ".jpg", ".login-session"}:
             raise ValueError(f"Unexpected private/development payload: {path.name}")
     for name in REQUIRED:
         if not (directory / name).is_file():

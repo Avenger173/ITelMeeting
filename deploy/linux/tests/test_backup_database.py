@@ -18,6 +18,22 @@ ARTIFACTS.mkdir(parents=True, exist_ok=True)
 
 
 class BackupChecks(unittest.TestCase):
+
+    def test_restorable_archive_excludes_login_credentials(self):
+        self.assertNotIn('account_login_sessions', backup.TABLES)
+        queries = []
+        def metadata(statement):
+            queries.append(statement)
+            if 'TABLE_NAME,ENGINE,TABLE_TYPE' in statement:
+                return '\n'.join(name+'\tInnoDB\tBASE TABLE' for name in backup.TABLES)
+            if 'TRIGGERS' in statement or 'SELECT COUNT(*)' in statement:
+                return '0'
+            return 'fixture'
+        with patch.object(backup, 'query', side_effect=metadata):
+            backup.schema_signature('smartmeet')
+        for statement in queries:
+            if 'JSON_ARRAY(TABLE_NAME' in statement or 'TABLE_NAME,ENGINE' in statement:
+                self.assertIn("TABLE_NAME<>'account_login_sessions'", statement)
     def directory(self):
         temporary = tempfile.TemporaryDirectory(prefix='backup-check-', dir=ARTIFACTS)
         self.addCleanup(temporary.cleanup)

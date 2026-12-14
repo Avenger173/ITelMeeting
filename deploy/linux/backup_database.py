@@ -54,7 +54,7 @@ def query(statement):
 def schema_signature(database):
     if database != DATABASE and not re.fullmatch(r'smartmeet_restorecheck_[0-9a-f]{16}', database):
         raise BackupError('Database is outside the allowed verification scope')
-    tables = query("SELECT TABLE_NAME,ENGINE,TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA='"+database+"' ORDER BY TABLE_NAME;")
+    tables = query("SELECT TABLE_NAME,ENGINE,TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA='"+database+"' AND TABLE_NAME<>'account_login_sessions' ORDER BY TABLE_NAME;")
     expected = '\n'.join(name+'\tInnoDB\tBASE TABLE' for name in TABLES)
     if tables != expected:
         raise BackupError('Expected all 11 application tables, using InnoDB and no views')
@@ -62,11 +62,11 @@ def schema_signature(database):
     if extra != '0':
         raise BackupError('Triggers, routines or events require a separately reviewed backup plan')
     statements = (
-        "SELECT JSON_ARRAY(TABLE_NAME,TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{database}' ORDER BY TABLE_NAME;",
-        "SELECT JSON_ARRAY(TABLE_NAME,COLUMN_NAME,ORDINAL_POSITION,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{database}' ORDER BY TABLE_NAME,ORDINAL_POSITION;",
-        "SELECT JSON_ARRAY(TABLE_NAME,INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART,INDEX_TYPE) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='{database}' ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;",
-        "SELECT JSON_ARRAY(TABLE_NAME,CONSTRAINT_NAME,COLUMN_NAME,ORDINAL_POSITION,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='{database}' ORDER BY TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION;",
-        "SELECT JSON_ARRAY(TABLE_NAME,CONSTRAINT_NAME,UPDATE_RULE,DELETE_RULE) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='{database}' ORDER BY TABLE_NAME,CONSTRAINT_NAME;",
+        "SELECT JSON_ARRAY(TABLE_NAME,TABLE_COLLATION) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{database}' AND TABLE_NAME<>'account_login_sessions' ORDER BY TABLE_NAME;",
+        "SELECT JSON_ARRAY(TABLE_NAME,COLUMN_NAME,ORDINAL_POSITION,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA,COLLATION_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{database}' AND TABLE_NAME<>'account_login_sessions' ORDER BY TABLE_NAME,ORDINAL_POSITION;",
+        "SELECT JSON_ARRAY(TABLE_NAME,INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART,INDEX_TYPE) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='{database}' AND TABLE_NAME<>'account_login_sessions' ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX;",
+        "SELECT JSON_ARRAY(TABLE_NAME,CONSTRAINT_NAME,COLUMN_NAME,ORDINAL_POSITION,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='{database}' AND TABLE_NAME<>'account_login_sessions' ORDER BY TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION;",
+        "SELECT JSON_ARRAY(TABLE_NAME,CONSTRAINT_NAME,UPDATE_RULE,DELETE_RULE) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='{database}' AND TABLE_NAME<>'account_login_sessions' ORDER BY TABLE_NAME,CONSTRAINT_NAME;",
     )
     cross_database = query("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='"+database+"' AND REFERENCED_TABLE_SCHEMA<>'"+database+"';")
     if cross_database != '0':

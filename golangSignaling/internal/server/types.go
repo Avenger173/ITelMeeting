@@ -27,6 +27,7 @@ type ClientInfo struct {
 }
 
 type Client struct {
+	loginDigest       [32]byte
 	lastProfileUpdate time.Time
 	conn              *websocket.Conn
 	hub               *Hub
@@ -50,6 +51,7 @@ type authRegisterMessage struct {
 }
 
 type authLoginMessage struct {
+	Remember bool   `json:"remember"`
 	Type     string `json:"type"`
 	User     string `json:"user"`
 	Password string `json:"password"`
@@ -114,9 +116,10 @@ type authFailMessage struct {
 }
 
 type authOKMessage struct {
-	Type string `json:"type"`
-	User string `json:"user"`
-	Role string `json:"role"`
+	ResumeToken string `json:"resume_token,omitempty"`
+	Type        string `json:"type"`
+	User        string `json:"user"`
+	Role        string `json:"role"`
 }
 
 type authRequiredMessage struct {

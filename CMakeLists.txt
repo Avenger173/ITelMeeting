@@ -55,6 +55,7 @@ set(PROJECT_SOURCES
         apppaths.h
         clientsession.cpp
         clientsession.h
+        loginvault.cpp loginvault.h
         meetinginvite.cpp
         meetinginvite.h
         assistanttext.cpp
@@ -180,6 +181,9 @@ target_link_libraries(SmartMeet
   mrwebrtc
 )
 target_include_directories(SmartMeet PRIVATE "${RNNOISE_ROOT}/include")
+if(WIN32)
+    target_link_libraries(SmartMeet PRIVATE crypt32)
+endif()
 if(MSVC)
     target_compile_options(SmartMeet PRIVATE /utf-8)
 endif()

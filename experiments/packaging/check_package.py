@@ -128,7 +128,7 @@ def main():
         raise ValueError("Smoke-test working directory must be outside the source tree")
     work.mkdir(parents=True, exist_ok=False)
     environment = isolated_environment()
-    environment.update(TEMP=str(work), TMP=str(work))
+    environment.update(TEMP=str(work), TMP=str(work), SMARTMEET_ACCOUNT_CACHE_DIR=str(work / "account-cache"))
     manifest = json.loads((directory / "package-manifest.json").read_text(encoding="utf-8"))
     assert manifest["configuration"] == "Release" and manifest["architecture"] == "x64"
     assert manifest["files"] == package.inventory(directory), "Package inventory/hash mismatch"

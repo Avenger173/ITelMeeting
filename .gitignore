@@ -62,6 +62,7 @@ golangSignaling/deploy/linux/__pycache__/
 experiments/**/__pycache__/
 
 # Others
+*.login-session
 /models/face/mesh-LICENSE.txt
 /models/face/yunet-LICENSE.txt
 *.DS_Store

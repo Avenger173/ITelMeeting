@@ -19,6 +19,7 @@ import (
 )
 
 type Hub struct {
+	loginStore      loginRepository
 	profileStore    profileRepository
 	ai              config.AIConfig
 	aiJobs          map[*Client]*aiJob
@@ -68,6 +69,7 @@ func NewHub(store *storage.Store, rtcOptions ...config.RTCConfig) *Hub {
 		roomKicks:          make(map[string]map[string]*kickState),
 	}
 	if store != nil {
+		hub.loginStore = store
 		hub.profileStore = store
 		hub.privateStore = store
 		hub.summaryStore = store
@@ -259,6 +261,16 @@ func (h *Hub) handleRawMessage(c *Client, raw []byte) error {
 			return err
 		}
 		h.handleAuthLogin(c, msg)
+	case "auth_resume":
+		var msg struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return err
+		}
+		h.handleAuthResume(c, msg.Token)
+	case "auth_logout":
+		h.handleAuthLogout(c)
 	case "join":
 		var msg joinMessage
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -377,7 +389,11 @@ func (h *Hub) handleAuthLogin(c *Client, msg authLoginMessage) {
 		return
 	}
 
-	row, found, err := h.store.FindUser(user)
+	if h.loginStore == nil {
+		h.loginFailure(c, "db_error", "账号服务暂不可用")
+		return
+	}
+	row, found, err := h.loginStore.FindUser(user)
 	if err != nil {
 		_ = c.sendJSON(authFailMessage{
 			Type: "auth_fail",
@@ -403,21 +419,7 @@ func (h *Hub) handleAuthLogin(c *Client, msg authLoginMessage) {
 		return
 	}
 
-	code := h.activateLogin(c, AuthState{
-		Authed: true,
-		User:   row.User,
-		Role:   row.Role,
-	})
-	if code != "" {
-		_ = c.sendJSON(authFailMessage{Type: "auth_fail", Code: code, Msg: "该账号已在线，请先退出原客户端，或使用其他账号"})
-		return
-	}
-
-	_ = c.sendJSON(authOKMessage{
-		Type: "auth_ok",
-		User: row.User,
-		Role: row.Role,
-	})
+	h.completeLogin(c, row, msg.Remember, "")
 }
 
 func (h *Hub) handleJoin(c *Client, msg joinMessage) {

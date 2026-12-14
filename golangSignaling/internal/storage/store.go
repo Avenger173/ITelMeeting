@@ -101,7 +101,10 @@ func (s *Store) InitSchema() error {
 	if err := s.initArchiveSchema(); err != nil {
 		return err
 	}
-	return s.initProfileSchema()
+	if err := s.initProfileSchema(); err != nil {
+		return err
+	}
+	return s.initLoginSchema()
 }
 
 // Existing databases may predate the username constraint. Keep valid unique
