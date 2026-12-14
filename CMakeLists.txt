@@ -45,6 +45,7 @@ set(PROJECT_SOURCES
     beautysettingsdialog.cpp beautysettingsdialog.h
     gpubeautyprocessor.cpp gpubeautyprocessor.h
     facegeometry.h facelandmarktracker.cpp facelandmarktracker.h
+    videoframeview.cpp videoframeview.h
     avatarstore.cpp avatarstore.h
         main.cpp
         workbenchwindow.cpp
@@ -181,6 +182,10 @@ target_link_libraries(SmartMeet
   mrwebrtc
 )
 target_include_directories(SmartMeet PRIVATE "${RNNOISE_ROOT}/include")
+if(QT_VERSION_MAJOR GREATER_EQUAL 6)
+    find_package(Qt6 REQUIRED COMPONENTS OpenGLWidgets)
+    target_link_libraries(SmartMeet PRIVATE Qt6::OpenGLWidgets)
+endif()
 if(WIN32)
     target_link_libraries(SmartMeet PRIVATE crypt32)
 endif()

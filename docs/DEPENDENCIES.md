@@ -1,6 +1,6 @@
 # 构建依赖
 
-- Windows x64：C++17 / MSVC 2022、Qt 6、OpenCV、FFmpeg、CMake。WebRTC SDK 及桥接构建见 [RTC 文档](../rtc/README.md)。
+- Windows x64：C++17 / MSVC 2022、Qt 6（含 OpenGL、OpenGLWidgets）、OpenCV、FFmpeg、CMake。WebRTC SDK 及桥接构建见 [RTC 文档](../rtc/README.md)。
 - Go：以 `golangSignaling/go.mod` 为准；仅支持 MySQL 存储后端。
 - Python：以各服务的 requirements 为准，使用独立虚拟环境。服务器支持 Ubuntu 22.04 的 Python 3.10；Windows 现有 Python 3.12 仍可使用。
 

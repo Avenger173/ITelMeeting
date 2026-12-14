@@ -166,7 +166,7 @@ QToolButton#roomPanelToggleButton:checked{background:#3a4b68;border-color:#5f79a
           <number>8</number>
          </property>
          <item>
-          <widget class="QLabel" name="remoteVideolabel">
+          <widget class="VideoFrameView" name="remoteVideolabel">
            <property name="minimumSize">
             <size>
              <width>0</width>
@@ -225,7 +225,7 @@ QLabel#localHintBody{color:#aeb8cb;}</string>
           <number>8</number>
          </property>
          <item>
-          <widget class="QLabel" name="localVideolabel">
+          <widget class="VideoFrameView" name="localVideolabel">
            <property name="minimumSize">
             <size>
              <width>160</width>
@@ -1048,6 +1048,13 @@ QLabel{color:#dce5f8;font-weight:600;}</string>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>VideoFrameView</class>
+   <extends>QLabel</extends>
+   <header>videoframeview.h</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

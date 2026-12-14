@@ -4,6 +4,7 @@
 
 #include <QMainWindow>
 #include "beautysettings.h"
+#include "videoframeview.h"
 class BeautySettingsDialog;
 class ClientSession;
 class QTextBrowser;
@@ -271,7 +272,7 @@ private:
     bool isAiVirtualBackgroundEffectActive() const;          // A2 当前是否处于实际生效状态
     void updateAiDetectionClientConfig();                    // 同步 A3 检测客户端配置
     void requestAiDetectionPreview(const QImage &frame);     // 请求 A3 检测（仅本地预览调试）
-    QImage buildAiDetectionPreviewFrame(const QImage &frame) const; // 在本地预览上绘制 A3 检测框
+    QVector<VideoOverlay> aiDetectionPreviewOverlays() const;
 
     // ===== 白板相关 =====
     void setupWhiteboardUi();                     // 初始化白板控件
@@ -489,7 +490,7 @@ private:
     // 宫格单卡片数据结构
     struct RemoteTile {
         QFrame *frame = nullptr;       // 卡片外框
-        QLabel *videoLabel = nullptr;  // 视频画面标签
+        VideoFrameView *videoLabel = nullptr;
         QLabel *nameLabel = nullptr;   // 名称标签
         QLabel *avatarLabel = nullptr;
         QLabel *stateLabel = nullptr;  // 状态标签（未推流等）

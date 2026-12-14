@@ -26,6 +26,8 @@ New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 
 ## 使用
 
+包内需保留 `Qt6OpenGLWidgets.dll`。视频预览默认使用纹理显示，兼容设置为 `[rendering] preview_backend=raster`，重开客户端生效；不需要改变 Ubuntu 服务或媒体地址。
+
 1. 将 ZIP **完整解压**到可读写目录；不要只搬运 exe，不从 ZIP 内直接运行。
 2. Ubuntu 开机并可达，检查 `smartmeet.ini` 的业务地址。RTC 地址由已认证服务签发，不在客户端放服务端密钥。
 3. 双击 exe → 登录 → 创建 / 加入会议。视觉功能首次开启时自动后台加载，关闭客户端时回收；不会要求用户打开 Python 终端。

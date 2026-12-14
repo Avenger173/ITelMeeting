@@ -37,6 +37,7 @@ def client_config(host, with_vision):
     return ("[network]\nactive_profile=local\n\n[profile.local]\n"
             f"signal_url=ws://{host}:9001\nmedia_transport=webrtc\n\n"
             "[media]\ntransport=webrtc\n\n[recording]\ndirectory=D:/SmartMeetData/Recordings\n\n"
+            "[rendering]\npreview_backend=auto\n\n"
             "[ai]\nassistant_transport=server\n"
             f"vision_auto_start={'true' if with_vision else 'false'}\n"
             "vision_log_directory=D:/SmartMeetData/Logs/Vision\n"

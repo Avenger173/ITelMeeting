@@ -46,6 +46,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\rtc\run-local.ps1
 
 ## 本地视觉功能
 
+本地预览、远端宫格和聚焦大画面默认使用 OpenGL 纹理显示，自动等比留边；YOLO 角标/框只叠加在本地显示，不写入媒体帧。此路径不需要另开服务。兼容模式可在 `smartmeet.ini` 设置 `[rendering] preview_backend=raster`，重开客户端后使用直接图像绘制；它与下方的美颜处理后端互相独立。该改动不是零拷贝，不代表音频同步或弱网已优化。
+
 会议底部「美颜 → 美颜面板」可独立调整磨皮、肤色提亮、红润、清晰度和色彩滤镜，默认优先使用 OpenGL，失败回退 CPU。底部强度条为总强度；只有摄像头画面处理，共享画面不加滤镜。配置 `[beauty] backend=cpu` 并重开客户端可强制兼容模式；不依赖 Python 或服务器。旧快捷预设保留，自定义参数暂只在当前会议窗口生命周期内保留。
 
 面板的自然瘦脸/大眼默认0，需要本地 [人脸模型资源](../models/face/README.md) 和 OpenGL；源码运行先手动准备模型，测试包构建加 `--with-face-effects`。开启后看面板的定位状态，单人正脸/小角度为当前范围；多人、丢脸、过期或 CPU 回退时轮廓效果暂停，基础美颜继续。模型安装后重开会议，不需重启 Ubuntu。

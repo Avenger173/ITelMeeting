@@ -21,6 +21,7 @@ class PackageTest(unittest.TestCase):
     def test_generated_config_is_not_copied_from_developer_settings(self):
         config = package.client_config("localhost", True)
         self.assertIn("assistant_transport=server", config)
+        self.assertIn("preview_backend=auto", config)
         self.assertIn("vision_auto_start=true", config)
         self.assertNotIn("api_key", config)
         self.assertNotIn("virtual_bg_image", config)

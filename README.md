@@ -88,7 +88,7 @@ flowchart LR
 
 | 层次 | 主要技术 |
 | :--- | :--- |
-| 桌面客户端 | C++17、Qt 6 Widgets / OpenGL、离屏 Shader / FBO、信号槽、多线程、异步事件 |
+| 桌面客户端 | C++17、Qt 6 Widgets / OpenGL、纹理预览与离屏 Shader / FBO、信号槽、多线程、异步事件 |
 | 音视频 | WebRTC、LiveKit SFU / Native SDK、FFmpeg、H.264 / AAC、RTMP 兼容链 |
 | 业务与存储 | Go、WebSocket、MySQL、场次隔离与幂等写入 |
 | AI 与信号处理 | FastAPI、LLM 工具调用、sherpa-onnx / SenseVoice / Silero VAD、ONNX Runtime、OpenCV、YOLO、RNNoise |

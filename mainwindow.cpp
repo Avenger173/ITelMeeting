@@ -777,23 +777,20 @@ void MainWindow::on_startMeetingButton_clicked()
         connect(videoThread, &QThread::started, videoWorker, &VideoCapture::captureLoop);
         connect(videoThread, &QThread::finished, videoWorker, &QObject::deleteLater, Qt::UniqueConnection);
         //QPointer 是 Qt 提供的智能弱指针，专门用于管理 QObject 子类对象，当指向的对象被销毁时，QPointer 会自动置空，避免野指针访问。
-        QPointer<QLabel> localLabel = ui->localVideolabel;
+        QPointer<VideoFrameView> localLabel = ui->localVideolabel;
         QPointer<MainWindow> self(this);    //self 指向当前 MainWindow 实例，用 QPointer 包裹是为了在 lambda 表达式中安全访问。
         disconnect(videoWorker, &VideoCapture::frameCaptured, this, nullptr);
         connect(videoWorker, &VideoCapture::frameCaptured, this, [self,localLabel](const QImage &img){
             if(!self) return;
             if(self->meetingStopped) return;
             if(!localLabel) return;
-            const QImage previewImage = self->buildAiDetectionPreviewFrame(img);
-            localLabel->setPixmap(QPixmap::fromImage(previewImage).scaled(
-                localLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            localLabel->setFrame(img,self->aiDetectionPreviewOverlays());
             self->requestAiDetectionPreview(img);
             if (self->rtcEnabled) {
                 self->latestRemoteFrames.insert(self->selfStream, img);
                 self->applyTileFrame(self->selfStream, img);
                 if (self->focusMode && self->focusedStream == self->selfStream && self->ui->remoteVideolabel)
-                    self->ui->remoteVideolabel->setPixmap(QPixmap::fromImage(img).scaled(
-                        self->ui->remoteVideolabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    self->ui->remoteVideolabel->setFrame(img);
             }
             if (self->camRecording && self->recorder && self->recorder->isOpen()) {
                 self->recorder->pushVideoFrame(img);
@@ -1439,62 +1436,31 @@ void MainWindow::requestAiDetectionPreview(const QImage &frame)
                                         aiDetectionMaxDetections);
 }
 
-QImage MainWindow::buildAiDetectionPreviewFrame(const QImage &frame) const
+QVector<VideoOverlay> MainWindow::aiDetectionPreviewOverlays() const
 {
-    if (frame.isNull()
-        || !aiDetectionEnabled
+    if (!aiDetectionEnabled
         || !aiDetectionPreviewEnabled
         || isAiVirtualBackgroundEffectActive()
         || latestAiDetectionUpdatedMs <= 0
         || !latestAiDetectionImageSize.isValid()) {
-        return frame;
+        return {};
     }
 
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     if (nowMs - latestAiDetectionUpdatedMs > 1800) {
-        return frame;
+        return {};
     }
 
-    QImage output = frame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    QPainter painter(&output);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::TextAntialiasing, true);
-
-    const double scaleX = output.width() / static_cast<double>(latestAiDetectionImageSize.width());
-    const double scaleY = output.height() / static_cast<double>(latestAiDetectionImageSize.height());
-    const QPen pen(QColor("#58c4ff"), 2.0);
-    painter.setPen(pen);
-
-    QFont labelFont = painter.font();
-    labelFont.setPointSize(std::max(9, labelFont.pointSize()));
-    labelFont.setBold(true);
-    painter.setFont(labelFont);
+    QVector<VideoOverlay> overlays;
 
     for (const AiDetectionBox &det : latestAiDetections) {
-        QRect rect(static_cast<int>(std::lround(det.box.x() * scaleX)),
-                   static_cast<int>(std::lround(det.box.y() * scaleY)),
-                   static_cast<int>(std::lround(det.box.width() * scaleX)),
-                   static_cast<int>(std::lround(det.box.height() * scaleY)));
-        rect = rect.normalized().intersected(output.rect().adjusted(0, 0, -1, -1));
-        if (rect.width() < 6 || rect.height() < 6) continue;
-
-        painter.drawRoundedRect(rect, 8, 8);
+        const QRectF box(det.box.x()/double(latestAiDetectionImageSize.width()),det.box.y()/double(latestAiDetectionImageSize.height()),
+                         det.box.width()/double(latestAiDetectionImageSize.width()),det.box.height()/double(latestAiDetectionImageSize.height()));
 
         const QString labelText = det.label.isEmpty()
                                       ? QString("%1%%").arg(static_cast<int>(std::lround(det.score * 100.0)))
                                       : QString("%1 %2%").arg(det.label).arg(static_cast<int>(std::lround(det.score * 100.0)));
-        const QRect textRect = painter.fontMetrics().boundingRect(labelText).adjusted(-8, -4, 8, 4);
-        QRect badgeRect(rect.left(),
-                        std::max(0, rect.top() - textRect.height() - 6),
-                        textRect.width(),
-                        textRect.height());
-        badgeRect = badgeRect.intersected(output.rect().adjusted(0, 0, -1, -1));
-        painter.fillRect(badgeRect, QColor(12, 20, 34, 220));
-        painter.setPen(Qt::NoPen);
-        painter.drawRect(badgeRect);
-        painter.setPen(QColor("#eef6ff"));
-        painter.drawText(badgeRect, Qt::AlignCenter, labelText);
-        painter.setPen(pen);
+        overlays.append({box,labelText});
     }
 
     const QString badgeText = latestAiDetections.isEmpty()
@@ -1502,13 +1468,8 @@ QImage MainWindow::buildAiDetectionPreviewFrame(const QImage &frame) const
                                   : QStringLiteral("A3 YOLO: %1 项  %2ms")
                                         .arg(latestAiDetections.size())
                                         .arg(latestAiDetectionLatencyMs);
-    const QRect badgeTextRect = painter.fontMetrics().boundingRect(badgeText).adjusted(-10, -6, 10, 6);
-    QRect badgeRect(10, 10, badgeTextRect.width(), badgeTextRect.height());
-    painter.fillRect(badgeRect, QColor(11, 18, 28, 210));
-    painter.setPen(QColor("#9de4ff"));
-    painter.drawRoundedRect(badgeRect, 8, 8);
-    painter.drawText(badgeRect, Qt::AlignCenter, badgeText);
-    return output;
+    overlays.append({{},badgeText,true});
+    return overlays;
 }
 //将 AI 虚拟背景的配置参数，持久化保存到应用的 INI 格式配置文件中
 //校验路径 → 创建配置对象 → 写入参数 → 同步落盘
@@ -3786,7 +3747,8 @@ void MainWindow::setupRemoteGridUi()
         vbox->setContentsMargins(6, 6, 6, 6);
         vbox->setSpacing(4);
 
-        tile.videoLabel = new QLabel("空席位", tile.frame);
+        tile.videoLabel = new VideoFrameView(tile.frame);
+        tile.videoLabel->setText("空席位");
         tile.videoLabel->setAlignment(Qt::AlignCenter);
         tile.videoLabel->setMinimumSize(120, 80);
         tile.videoLabel->setStyleSheet("QLabel{background:#1a1a1a;color:#d0d0d0;}");
@@ -3925,7 +3887,7 @@ void MainWindow::refreshRemoteTiles()
 
         if (i >= streams.size()) {
             tile.hasFrame = false;
-            tile.videoLabel->setPixmap(QPixmap());
+            tile.videoLabel->clear();
             tile.videoLabel->setText("空席位");
             tile.nameLabel->clear();
             tile.avatarLabel->clear();
@@ -3973,7 +3935,7 @@ void MainWindow::refreshRemoteTiles()
 
         if (oldStream != stream) {
             tile.hasFrame = false;
-            tile.videoLabel->setPixmap(QPixmap());
+            tile.videoLabel->clear();
         }
         if (rtcEnabled && stream != selfStream && (!st.pub || !st.video)) {
             tile.hasFrame = false;
@@ -3987,8 +3949,6 @@ void MainWindow::refreshRemoteTiles()
             }
         } else if (!tile.hasFrame) {
             tile.videoLabel->setText(st.pub ? "双击聚焦并拉流" : "未推流");
-        } else {
-            tile.videoLabel->setText("");
         }
 
         const bool focused = focusMode && focusedStream == stream;
@@ -4020,10 +3980,7 @@ void MainWindow::applyTileFrame(const QString &stream, const QImage &img)
     auto &tile = remoteTiles[idx];
     if (!tile.videoLabel) return;
 
-    tile.videoLabel->setPixmap(
-        QPixmap::fromImage(img).scaled(tile.videoLabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)
-    );
-    tile.videoLabel->setText("");
+    tile.videoLabel->setFrame(img);
     tile.hasFrame = true;
 }
 
@@ -4033,7 +3990,7 @@ void MainWindow::clearAllTileFrames()
     for (auto &tile : remoteTiles) {
         tile.hasFrame = false;
         if (tile.videoLabel) {
-            tile.videoLabel->setPixmap(QPixmap());
+            tile.videoLabel->clear();
             if (tile.stream.isEmpty()) {
                 tile.videoLabel->setText("空席位");
             } else {
@@ -5206,9 +5163,7 @@ void MainWindow::ensurePullSession(const QString &stream)
         latestRemoteFrames.insert(stream, img);
         applyTileFrame(stream, img);
         if (focusMode && focusedStream == stream && ui && ui->remoteVideolabel) {
-            ui->remoteVideolabel->setPixmap(
-                QPixmap::fromImage(img).scaled(ui->remoteVideolabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)
-            );
+            ui->remoteVideolabel->setFrame(img);
         }
         if (camRecording && recorder && recorder->isOpen()) {
             const bool useRemoteRecord = (!isPublishing || !videoWorker);

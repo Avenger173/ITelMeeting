@@ -38,8 +38,7 @@ void MainWindow::ensureRtcSession()
         latestRemoteFrames.insert(stream, frame);
         applyTileFrame(stream, frame);
         if (focusMode && focusedStream == stream && ui && ui->remoteVideolabel) {
-            ui->remoteVideolabel->setPixmap(QPixmap::fromImage(frame).scaled(
-                ui->remoteVideolabel->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            ui->remoteVideolabel->setFrame(frame);
         }
         if (camRecording && recorder && recorder->isOpen() && !videoWorker && focusMode && focusedStream == stream)
             recorder->pushVideoFrame(frame);
