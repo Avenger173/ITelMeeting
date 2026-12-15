@@ -2,14 +2,11 @@
 #include <QMainWindow>
 #include <QPointer>
 
-class QLabel;
+class AccountDialog;
+class ClientSession;
 class MainWindow;
 class MeetingArchiveWidget;
-class QStackedWidget;
-class ClientSession;
-class QLineEdit;
-class QPushButton;
-class QDialog;
+class WorkspaceView;
 
 class WorkbenchWindow : public QMainWindow {
     Q_OBJECT
@@ -21,32 +18,27 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
-    void showEvent(QShowEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
-    void openMeeting();
+    void refreshStyle();
     void openRecordings();
-    void refreshRecordingPath();
     void openArchives();
-    void joinMeeting(bool create);
+    void joinMeeting(const QString& room, bool create);
     void ensureMeetingWindow();
     void updateAccount();
     void logoutAccount();
     void checkClipboard();
-    void authenticate(bool registerFirst);
-    ClientSession* session=nullptr;
-    QLineEdit *accountName=nullptr,*accountPassword=nullptr,*roomEntry=nullptr;
-    QLabel *accountStatus=nullptr,*accountSummary=nullptr,*inviteHint=nullptr;
-    QPushButton *loginButton=nullptr,*registerButton=nullptr,*logoutButton=nullptr;
-    QPushButton *accountButton=nullptr,*avatarPreview=nullptr;
-    QDialog* profileDialog=nullptr;
-    QWidget* avatarPicker=nullptr;
-    QLabel* accountHeading=nullptr;
-    bool accountWasReady=false;
-    QString lastInvite;
-    MeetingArchiveWidget* archives=nullptr;
-    QStackedWidget* pages=nullptr;
+    void authenticate(const QString& user, const QString& password, bool registerFirst);
+    void installInviteHandler();
+    void copyInvitation();
+
+    ClientSession* session = nullptr;
+    WorkspaceView* workspace = nullptr;
+    AccountDialog* profileDialog = nullptr;
+    MeetingArchiveWidget* archives = nullptr;
     QPointer<MainWindow> meetingWindow;
-    QLabel* recordingPath = nullptr;
+    QString lastInvite;
+    bool accountWasReady = false;
     bool applicationClosing = false;
 };

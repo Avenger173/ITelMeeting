@@ -22,6 +22,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QSplitter>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTimer>
@@ -95,6 +96,34 @@ MeetingArchiveWidget::~MeetingArchiveWidget(){socket.disconnect(this);socket.abo
 
 void MeetingArchiveWidget::setWorkspaceOnly(){workspaceOnly=true;username->hide();password->hide();login->hide();}
 
+void MeetingArchiveWidget::refreshRecent()
+{
+    if (!connected) return;
+    if (selected.isEmpty()) {
+        list();
+        return;
+    }
+    requests.remove(requests.key("recent"));
+    track(QJsonObject{{"type","archive_list"},{"request_id",QUuid::createUuid().toString(QUuid::Id128)}}, "recent");
+}
+
+bool MeetingArchiveWidget::selectSession(const QString& sessionId)
+{
+    if (!connected || sessionId.isEmpty()) return false;
+    for (int index = 0; index < records.size(); ++index) {
+        if (records.at(index).toObject().value("session_id").toString() != sessionId) continue;
+        if (meetings->currentRow() == index) {
+            tabs->setCurrentIndex(0);
+        } else {
+            const QSignalBlocker blocker(tabs);
+            tabs->setCurrentIndex(0);
+            meetings->setCurrentRow(index);
+        }
+        return true;
+    }
+    return false;
+}
+
 void MeetingArchiveWidget::reset(){
  if(!summaryRequest.isEmpty())send(QJsonObject{{"type","ai_cancel"}});
  summaryRequest.clear();requests.clear();selected={};records={};privateHtml.clear();meetings->clear();for(auto* view:views)view->clear();
@@ -117,12 +146,17 @@ void MeetingArchiveWidget::send(QJsonObject value){
 void MeetingArchiveWidget::track(QJsonObject value,const QString& section){
  if(requests.size()>=8){status->setText(QStringLiteral("已有记录正在读取，请稍候再刷新。"));return;}
  const QString identity=value.value("request_id").toString();requests[identity]=section;
- QTimer::singleShot(12000,this,[this,identity]{if(!requests.remove(identity))return;status->setText(QStringLiteral("档案读取超时，可刷新重试；不会把失败当成无记录。"));openWhenReady=false;});
+ QTimer::singleShot(12000,this,[this,identity]{
+  const auto pending=requests.take(identity);
+  if(pending.isEmpty())return;
+  status->setText(QStringLiteral("档案读取超时，可刷新重试；不会把失败当成无记录。"));openWhenReady=false;
+  if(pending=="list"&&records.isEmpty())emit recentChanged({},QStringLiteral("加载超时，点击“查看全部”重试。"));
+ });
  send(value);
 }
 void MeetingArchiveWidget::list(bool more){
  if(!connected){status->setText(QStringLiteral("请先在个人页面登录软件账号，无需单独登录档案服务。"));if(workspaceOnly)emit loginRequested();return;}
- if(!more){reset();listBefore=0;listBoundary.clear();}
+ if(!more){reset();listBefore=0;listBoundary.clear();emit recentChanged({},QStringLiteral("正在读取会议记录…"));}
  const QString identity=QUuid::createUuid().toString(QUuid::Id128);
  track(QJsonObject{{"type","archive_list"},{"request_id",identity},{"before",more?listBefore:0},{"before_session",more?listBoundary:QString()}},"list");
 }
@@ -157,13 +191,43 @@ void MeetingArchiveWidget::receive(const QJsonObject& value){
  if(kind.startsWith("meeting_summary")||kind.startsWith("meeting_minutes")){if(summary)summary->receive(value);if(value.value("session_id")==selected.value("session_id")&&tabs->currentIndex()==3&&(kind=="meeting_minutes_saved"||kind=="meeting_minutes_updated"||kind=="meeting_summary_updated"))loadSection();return;}
  const QString identity=value.value("request_id").toString();if(!requests.contains(identity))return;
  const QString section=requests.take(identity);
- if(kind=="archive_error"){status->setText(QStringLiteral("档案请求未完成：")+value.value("code").toString());return;}
+ if(kind=="archive_error"){
+  status->setText(QStringLiteral("档案请求未完成：")+value.value("code").toString());
+  if(section=="list"&&records.isEmpty())emit recentChanged({},QStringLiteral("无法加载记录，点击“查看全部”重试。"));
+  return;
+ }
  if(kind=="archive_list"){
-  for(const auto& entry:value.value("meetings").toArray()){
+  const QSignalBlocker blocker(meetings);
+  auto page=value.value("meetings").toArray();
+  bool hasMore=value.value("has_more").toBool();
+  if(section=="recent"){
+   if(hasMore&&!page.isEmpty()){
+    const auto boundary=page.last().toObject().value("session_id");
+    for(int index=0;index<records.size();++index){
+     if(records.at(index).toObject().value("session_id")!=boundary)continue;
+     for(int older=index+1;older<records.size();++older)page.append(records.at(older));
+     hasMore=next->isEnabled();
+     break;
+    }
+   }
+   records={};meetings->clear();listBefore=0;listBoundary.clear();
+  }
+  for(const auto& entry:page){
    const auto row=entry.toObject();records.append(row);const QString state=row.value("state").toString();
    const QString owner=row.value("owner").toString();auto* item=new QListWidgetItem(AvatarStore::instance()->icon(owner),QDateTime::fromMSecsSinceEpoch(row.value("started_ms").toInteger()).toString("yyyy-MM-dd HH:mm:ss")+"\n"+QStringLiteral("房间 ")+row.value("room").toString()+" · "+(state=="active"?QStringLiteral("进行中"):state=="ended"?QStringLiteral("已结束"):state=="legacy"?QStringLiteral("旧数据/结束未知"):QStringLiteral("服务中断")),meetings);item->setData(Qt::UserRole,owner);item->setToolTip(owner.isEmpty()?QStringLiteral("旧会议发起人未知"):QStringLiteral("发起人：")+owner);
   }
-  if(!records.isEmpty()){listBefore=records.last().toObject().value("started_ms").toInteger();listBoundary=records.last().toObject().value("session_id").toString();}next->setEnabled(value.value("has_more").toBool());
+  if(!records.isEmpty()){listBefore=records.last().toObject().value("started_ms").toInteger();listBoundary=records.last().toObject().value("session_id").toString();}next->setEnabled(hasMore);
+  if(section=="recent"){
+   for(int index=0;index<records.size();++index){
+    if(records.at(index).toObject().value("session_id")==selected.value("session_id")){
+     selected=records.at(index).toObject();
+     meetings->setCurrentRow(index);
+     break;
+    }
+   }
+  }
+  emit recentChanged(records,{});
+  if(section=="recent")return;
   status->setText(QStringLiteral("已加载 %1 场本人参与的会议。不同场次分别保存，历史不会自动进入当前问答。").arg(records.size()));return;
  }
  if(kind!="archive_detail"||value.value("session_id")!=selected.value("session_id"))return;

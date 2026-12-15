@@ -12,7 +12,7 @@ public static class WorkspaceTestWindow {
 }
 '@
 $saved=@{}
-foreach($name in @('PATH','SMARTMEET_CONFIG','SMARTMEET_PROFILE','QT_FORCE_STDERR_LOGGING')) { $saved[$name]=[Environment]::GetEnvironmentVariable($name) }
+foreach($name in @('PATH','SMARTMEET_CONFIG','SMARTMEET_PROFILE','SMARTMEET_SIGNAL_URL','SMARTMEET_ACCOUNT_CACHE_DIR','QT_FORCE_STDERR_LOGGING')) { $saved[$name]=[Environment]::GetEnvironmentVariable($name) }
 $nonce=[Guid]::NewGuid().ToString('N').Substring(0,8)
 $username='workspace_smoke_'+$nonce
 $password=[Guid]::NewGuid().ToString('N')
@@ -25,6 +25,8 @@ try {
     $env:PATH='D:\QT4.9.0\6.9.0\msvc2022_64\bin;D:\Opencv\opencv-4.8.0-windows\opencv\build\x64\vc16\bin;'+$env:PATH
     $env:SMARTMEET_CONFIG=Join-Path $project 'rtc/smartmeet.local.ini'
     $env:SMARTMEET_PROFILE='local'
+    $env:SMARTMEET_SIGNAL_URL=$null
+    $env:SMARTMEET_ACCOUNT_CACHE_DIR=Join-Path $logs ('workspace-account-'+$nonce)
     $env:QT_FORCE_STDERR_LOGGING='1'
     $launched=& python (Join-Path $project 'rtc/launch_client.py') --executable $executable --stderr $errorLog --stdout (Join-Path $logs ("workspace-"+$nonce+'.out.log'))
     if($LASTEXITCODE -ne 0) { throw 'Client launch failed' }
@@ -50,7 +52,13 @@ try {
         throw "Control missing: $suffix"
     }
     function Click($window,[string]$suffix) {
-        ([System.Windows.Automation.InvokePattern](Find-Control $window $suffix).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        $control=Find-Control $window $suffix
+        $pattern=$null
+        if($control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+            $pattern.Invoke()
+        } else {
+            ([System.Windows.Automation.TogglePattern]$control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Toggle()
+        }
         Start-Sleep -Milliseconds 200
     }
     function Input($window,[string]$suffix,[string]$value) {
@@ -83,6 +91,7 @@ try {
     Wait-For { (Find-Control $workbench 'archiveMeetings').Current.IsOffscreen -eq $false } 'Archive page did not appear'
     Click $workbench 'navMeetingButton'
     if(Find-Window 'SmartMeet视频会议系统') { throw 'Lobby navigation opened a conference' }
+    Click $workbench 'newMeetingButton'
     Input $workbench 'workspaceRoomEntry' $room
     Click $workbench 'createMeetingButton'
     Wait-For { Find-Window 'SmartMeet视频会议系统' } 'Custom-code create failed'
@@ -104,6 +113,8 @@ try {
     Close-Meeting $meeting
     if((Find-Control $workbench 'navProfileButton').Current.Name.Contains('登录')) { throw 'Closing conference logged out the account' }
     Click $workbench 'navMeetingButton'
+    Click $workbench 'newMeetingButton'
+    Input $workbench 'workspaceRoomEntry' $room
     Click $workbench 'createMeetingButton'
     Wait-For { Find-Window 'SmartMeet视频会议系统' } 'Recreating the room failed'
     $meeting=Find-Window 'SmartMeet视频会议系统'

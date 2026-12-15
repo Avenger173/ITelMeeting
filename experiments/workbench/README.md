@@ -1,8 +1,8 @@
-# 工作台验证（D3）
+# 工作台验证（D3 / UI-1）
 
 首页提供账号、入会大厅、会议记录和本地录制目录；会议窗口按需创建，账号和媒体会话解耦，不提供尚未实现的模块下载/卸载。
 
-账号现为左下角圆形入口与小型弹窗，卡片不再按窗口高度强行拉伸。布局参考 [Fluent 对话框](https://fluent2.microsoft.design/components/web/react/core/dialog/usage)、[头像](https://fluent2.microsoft.design/components/web/react/core/avatar/usage) 与 [间距规范](https://fluent2.microsoft.design/layout)，使用 Qt 原生绘制，不引入 Web 前端或第三方头像网站。
+工作台和账号弹窗采用[桌面端设计规范](../../docs/development/desktop-ui-design.md)，使用 Qt 原生控件。首页支持宽侧栏、图标栏和窄窗菜单；创建会议与加入会议分开确认。
 
 ## 本机复测
 
@@ -20,16 +20,21 @@ Qt 助手检查含圆形透明边界、6 款预设、照片缩放、文档安全
 
 `check_navigation.ps1` 是旧的会中登录流程检查，不用于当前工作台；真实设备采集、双端互看、会控与 AI 内容仍需另行回归。脚本不注册系统 URL 协议；系统唤起由个人页面显式启用，自动化仅检查命令行邀请转交。
 
-## 目录单测
+## 离线界面和目录检查
 
 在 MSVC 开发环境中构建，设置 `Qt6_DIR` 为本机 Qt 的 `lib/cmake/Qt6`，执行：
 
 ```powershell
 cmake -S experiments/workbench -B build/webrtc/workbench-checks -G Ninja -DQt6_DIR=D:/QT4.9.0/6.9.0/msvc2022_64/lib/cmake/Qt6
 cmake --build build/webrtc/workbench-checks
-.\build\webrtc\workbench-checks\smartmeet_paths_check.exe
+Push-Location build/webrtc/workbench-checks
+.\smartmeet_paths_check.exe
+.\smartmeet_workspace_check.exe
+Pop-Location
 ```
 
 运行前将 Qt `bin` 加入 `PATH`。检查配置覆盖、D 盘默认、有效的上次目录、失效目录回退及相对目录拒绝；设置与临时文件隔离在 D 盘测试目录，不修改用户注册表。
+
+界面检查使用合成账号与场次，不联网、不启用摄像头。覆盖明暗、1280×720 到 480×340、放大字体、邀请确认、创建与返回、切换账号清理、同码不同场次及头像换行。截图为当前测试目录的 `ui1-*.png`。档案选中和刷新另见 [Qt 会议助手测试](../meeting_agent/README.md)。软件缩放检查不替代真实双屏、高对比模式和读屏验收。
 
 2026-11-28：两个主程序 Debug 构建通过；导航、路径单测、真实音视频重入通过，正常及紧凑窗口截图已检查。这不代替 RNNoise 等既有功能完整回归；长稳、弱网与网络策略调优留到 D7 云端。

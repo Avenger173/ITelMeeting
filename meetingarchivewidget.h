@@ -22,7 +22,10 @@ public:
  void disconnectAccount();
  void addRecording(const QString& user,const QString& session,const QString& path);
  void setWorkspaceOnly();
+ void refreshRecent();
+ bool selectSession(const QString& sessionId);
 signals:
+ void recentChanged(const QJsonArray& records,const QString& notice);
  void request(const QJsonObject& request);
  void loginRequested();
 private:

@@ -147,6 +147,7 @@ private slots:
     }
     void archivePageIsIndependentAndDoesNotRestoreAnotherMeeting() {
         MeetingArchiveWidget page;
+        QSignalSpy recent(&page,&MeetingArchiveWidget::recentChanged);
         QSignalSpy requests(&page,&MeetingArchiveWidget::request);
         page.setExternal(true,"alice");
         auto response=requests.last().first().toJsonObject();
@@ -155,18 +156,38 @@ private slots:
         page.receive(response);
         auto* list=page.findChild<QListWidget*>("archiveMeetings");
         QCOMPARE(list->count(),2);
-        list->setCurrentRow(0);
+        QCOMPARE(recent.last().first().toJsonArray().size(),2);
+        QVERIFY(!page.selectSession("MISSING"));
+        QVERIFY(page.selectSession("FIRST"));
         auto old=requests.last().first().toJsonObject();
-        list->setCurrentRow(1);
+        QVERIFY(page.selectSession("SECOND"));
+        QCOMPARE(list->currentRow(),1);
         old["type"]="archive_detail";old["data"]=QJsonObject{{"owner","stale-owner"}};
         page.receive(old);
         QVERIFY(!page.findChildren<QTextBrowser*>().first()->toPlainText().contains("stale-owner"));
         QCOMPARE(requests.last().first().toJsonObject().value("session_id").toString(),QString("SECOND"));
         auto current=requests.last().first().toJsonObject();current["type"]="archive_detail";current["data"]=QJsonObject{{"owner","alice"},{"members",QJsonArray{"alice","silent"}}};page.receive(current);
+        const QString overview=page.findChildren<QTextBrowser*>().first()->toPlainText();
+        page.refreshRecent();
+        auto refresh=requests.last().first().toJsonObject();
+        QCOMPARE(refresh.value("type").toString(),QString("archive_list"));
+        refresh["meetings"]=QJsonArray{QJsonObject{{"session_id","NEW"},{"room","same-room"},{"started_ms",2000},{"state","active"}},
+                                       response.value("meetings").toArray().first()};
+        refresh["has_more"]=true;
+        const auto sent=requests.count();
+        page.receive(refresh);
+        QCOMPARE(requests.count(),sent);
+        QCOMPARE(list->count(),3);
+        QCOMPARE(list->currentRow(),2);
+        QCOMPARE(page.findChildren<QTextBrowser*>().first()->toPlainText(),overview);
+        QCOMPARE(recent.last().first().toJsonArray().first().toObject().value("session_id").toString(),QString("NEW"));
+        QVERIFY(page.selectSession("NEW"));
+        QCOMPARE(requests.last().first().toJsonObject().value("session_id").toString(),QString("NEW"));
         page.resize(1050,720);page.show();
         if(qEnvironmentVariableIsSet("SMARTMEET_ARCHIVE_CAPTURE")){QTest::qWait(50);QVERIFY(page.grab().save(qEnvironmentVariable("SMARTMEET_ARCHIVE_CAPTURE")));}
         page.setExternal(false);
         QCOMPARE(list->count(),0);
+        QVERIFY(!page.selectSession("SECOND"));
     }
     void assistantToolbarOpensArchivesWithoutCallingTheModel() {
         AiAssistantDialog dialog;configure(dialog,9);dialog.setServerManaged(true);

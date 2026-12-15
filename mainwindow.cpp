@@ -286,7 +286,7 @@ MainWindow::~MainWindow()
 //窗口关闭事件：统一触发停会收尾
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if(workspaceManaged){on_stopMeetingButton_clicked();hide();emit workspaceLeft();event->accept();return;}
+    if(workspaceManaged){on_stopMeetingButton_clicked();hide();event->accept();return;}
     if (shuttingDown) {
         event->accept();
         return;
@@ -1122,6 +1122,7 @@ void MainWindow::on_stopMeetingButton_clicked()
         signalSocket->close();
         appendRoomEvent("已断开信令");
     }
+    const bool leftWorkspace = workspaceManaged && workspaceWantsMeeting;
     if(workspaceManaged){if(workspaceWantsMeeting)sendSignalLeave();workspaceWantsMeeting=false;workspaceJoining=false;if(meetingChat)meetingChat->disconnect();if(meetingTranscript)meetingTranscript->disconnect();if(sharedRecorder)sharedRecorder->setContext(false,{}, {},{});if(aiAssistantDialog)aiAssistantDialog->setMeetingContext(false,{});}
     signalConnected = workspaceManaged&&workspaceSession&&workspaceSession->ready();
     if (signalStateLabel) signalStateLabel->setText("信令: 未连接");
@@ -1165,6 +1166,7 @@ void MainWindow::on_stopMeetingButton_clicked()
 
     qDebug() << "[Mainwindow] 会议已结束";
     stopMeetingInProgress = false;
+    if (leftWorkspace) emit workspaceLeft();
 }
 
 // 拍照：优先保存焦点远端画面，其次保存本地画面
@@ -2871,7 +2873,7 @@ void MainWindow::openSignalConnection()
 // 连接信令按钮逻辑：连接或手动断开
 void MainWindow::on_startReceiveButton_clicked()
 {
-    if(workspaceManaged){if(workspaceWantsMeeting){on_stopMeetingButton_clicked();hide();emit workspaceLeft();}else emit workspaceStatus(QStringLiteral("请在首页填写会议码后加入会议。"));return;}
+    if(workspaceManaged){if(workspaceWantsMeeting){on_stopMeetingButton_clicked();hide();}else emit workspaceStatus(QStringLiteral("请在首页填写会议码后加入会议。"));return;}
     const bool connectedOrConnecting =
         signalSocket && (signalSocket->state() == QAbstractSocket::ConnectedState
                          || signalSocket->state() == QAbstractSocket::ConnectingState);

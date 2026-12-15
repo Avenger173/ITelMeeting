@@ -50,6 +50,9 @@ set(PROJECT_SOURCES
         main.cpp
         workbenchwindow.cpp
         workbenchwindow.h
+        desktopstyle.cpp desktopstyle.h
+        workspaceview.cpp workspaceview.h
+        accountdialog.cpp accountdialog.h
         meetingarchivewidget.cpp
         meetingarchivewidget.h
         apppaths.cpp
