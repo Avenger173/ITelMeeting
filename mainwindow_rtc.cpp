@@ -18,6 +18,7 @@ void MainWindow::ensureRtcSession()
     connect(rtcSession, &RtcSession::publishingChanged, this, [this](bool publishing) {
         if (isPublishing == publishing) return;
         isPublishing = publishing;
+        updatePrimaryActionTexts();
         if (signalConnected && signalAuthed) sendSignalUpdate();
         refreshRemoteTiles();
         updateMeetingStatsUi();

@@ -1,8 +1,23 @@
-# 工作台验证（D3 / UI-1）
+# 工作台与会场验证（D3 / UI-1 / UI-2）
 
 首页提供账号、入会大厅、会议记录和本地录制目录；会议窗口按需创建，账号和媒体会话解耦，不提供尚未实现的模块下载/卸载。
 
 工作台和账号弹窗采用[桌面端设计规范](../../docs/development/desktop-ui-design.md)，使用 Qt 原生控件。首页支持宽侧栏、图标栏和窄窗菜单；创建会议与加入会议分开确认。
+
+## 会场离线检查
+
+在 MSVC 开发环境、项目根目录执行。使用独立的构建目录，测试入口代替客户端入口，不要在发布构建中启用。依赖与客户端相同，另需 Qt Test，运行时将 Qt、OpenCV 和 FFmpeg 的 `bin` 加入 `PATH`。
+
+```powershell
+cmake -S . -B build/webrtc/meeting-checks -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=D:/QT4.9.0/6.9.0/msvc2022_64 -DSMARTMEET_MEETING_UI_CHECK=ON
+cmake --build build/webrtc/meeting-checks --parallel 3
+Push-Location build/webrtc/meeting-checks
+try { .\smartmeet_meeting_check.exe -o result.txt,txt | Out-Null; Get-Content result.txt } finally { Pop-Location }
+```
+
+用合成成员和幻灯片检查 1/2/6 人布局、观看与发布状态、静音与视频开关、公开/私人发送提示、聚焦与 Esc、成员离开、协作侧栏和窄窗停止操作。截图输出到当前测试目录的 `ui2-*.png`。不登录、不打开采集设备、不连接真实媒体或模型。
+
+双端复测仍需人工进行：A 开启音视频，B 仅观看；检查 A 的美颜、静音、摄像头与共享切换，B 聚焦、退出全屏和重新加入。确认录制文件可回放、共享转写有授权提示、私人问题不出现在另一端。
 
 ## 本机复测
 

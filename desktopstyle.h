@@ -9,7 +9,9 @@ class QLineEdit;
 class QPushButton;
 
 namespace DesktopStyle {
-enum class Symbol { Brand, Video, History, Folder, Plus, Clear, Menu, Lock, Copy, Chevron, Note };
+enum class Symbol { Brand, Video, History, Folder, Plus, Clear, Menu, Lock, Copy, Chevron, Note,
+                    Mic, Muted, CameraOff, Share, Chat, People, Effects, Record, Stop, More,
+                    Sliders, Home, Assistant, Panel, Grid, Expand, Collapse, Leave };
 
 struct Colors {
     QColor canvas, surface, text, secondary, accent, danger;

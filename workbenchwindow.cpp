@@ -7,13 +7,11 @@
 #include "meetinginvite.h"
 #include "workspaceview.h"
 
-#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
-#include <QMenuBar>
 #include <QMessageBox>
 #include <QScreen>
 #include <QSettings>
@@ -135,21 +133,14 @@ void WorkbenchWindow::ensureMeetingWindow()
         meetingWindow->bindWorkspace(session);
         connect(meetingWindow,&MainWindow::showArchiveRequested,this,&WorkbenchWindow::openArchives);
         connect(meetingWindow,&MainWindow::recordingArchived,archives,&MeetingArchiveWidget::addRecording);
-        auto* recordsAction=meetingWindow->menuBar()->addAction(QStringLiteral("会议记录"));
-        connect(recordsAction,&QAction::triggered,this,&WorkbenchWindow::openArchives);
         meetingWindow->setAttribute(Qt::WA_DeleteOnClose,false);
-        auto* returnAction = meetingWindow->menuBar()->addAction(QStringLiteral("返回首页"));
-        returnAction->setObjectName("returnToWorkbenchAction");
-        returnAction->setShortcut(QKeySequence("Alt+Home"));
-        returnAction->setToolTip(QStringLiteral("显示首页，不结束参会，也不隐藏会议窗口"));
-        connect(returnAction, &QAction::triggered, this, [this] {
+        connect(meetingWindow, &MainWindow::homeRequested, this, [this] {
             workspace->showLobby();
             show();
             raise();
             activateWindow();
         });
-        auto* copyInvite = meetingWindow->menuBar()->addAction(QStringLiteral("复制会议链接"));
-        connect(copyInvite, &QAction::triggered, this, &WorkbenchWindow::copyInvitation);
+        connect(meetingWindow, &MainWindow::copyInvitationRequested, this, &WorkbenchWindow::copyInvitation);
         connect(meetingWindow, &MainWindow::workspaceJoined, this, [this](const QString& room) {
             workspace->setActiveRoom(room);
             archives->refreshRecent();

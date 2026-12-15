@@ -97,6 +97,7 @@ try {
     Wait-For { Find-Window 'SmartMeet视频会议系统' } 'Custom-code create failed'
     $meeting=Find-Window 'SmartMeet视频会议系统'
     Wait-For { [regex]::Matches([string](Get-Content $errorLog -Raw -Encoding Default),'RTC 媒体连接成功').Count -ge 1 } 'RTC did not connect after entering from the lobby'
+    Click $meeting 'chatButton'
     Input $meeting 'chatInputEdit' '头像回归消息 <b>正文不是HTML</b>'
     Click $meeting 'sendChatButton'
     Start-Sleep -Milliseconds 300

@@ -69,6 +69,7 @@ set(PROJECT_SOURCES
         sharedrecordercontroller.cpp
         sharedrecordercontroller.h
         mainwindow.cpp
+        mainwindow_meeting.cpp
         mainwindow.h
         mainwindow_rtc.cpp
         mainwindow.ui
@@ -121,6 +122,12 @@ set_target_properties(rnnoise PROPERTIES
     C_STANDARD_REQUIRED ON
 )
 
+option(SMARTMEET_MEETING_UI_CHECK "Use the offline meeting UI test entry point in a separate build" OFF)
+if(SMARTMEET_MEETING_UI_CHECK)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    list(REMOVE_ITEM PROJECT_SOURCES main.cpp)
+    list(APPEND PROJECT_SOURCES experiments/workbench/test_meeting.cpp)
+endif()
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     qt_add_executable(SmartMeet
         MANUAL_FINALIZATION
@@ -196,6 +203,11 @@ if(MSVC)
     target_compile_options(SmartMeet PRIVATE /utf-8)
 endif()
 include(cmake/SmartMeetRtc.cmake)
+if(SMARTMEET_MEETING_UI_CHECK)
+    target_compile_definitions(SmartMeet PRIVATE SMARTMEET_MEETING_UI_CHECK)
+    target_link_libraries(SmartMeet PRIVATE Qt6::Test)
+    set_target_properties(SmartMeet PROPERTIES OUTPUT_NAME "smartmeet_meeting_check")
+endif()
 #自动拷贝DLL文件到构建目录(仅适用windows+fffmpeg DLL)
 add_custom_command(TARGET SmartMeet POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory

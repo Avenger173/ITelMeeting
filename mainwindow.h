@@ -6,6 +6,7 @@
 #include "beautysettings.h"
 #include "videoframeview.h"
 class BeautySettingsDialog;
+class QMenu;
 class ClientSession;
 class QTextBrowser;
 #include <QJsonObject>
@@ -30,6 +31,7 @@ class QTextBrowser;
 #include <QImage>           // 图像数据
 #include <QFrame>           // 框架容器
 #include <QStackedLayout>   // 页面切换布局
+#include <QStackedWidget>
 #include <QVector>          // 动态数组
 #include <QSet>             // 集合（去重）
 #include <QAction>          // 动作对象（菜单项）
@@ -122,6 +124,8 @@ signals:
     void workspaceLeft();
     void workspaceStatus(const QString& message);
     void workspaceLogoutRequested();
+    void homeRequested();
+    void copyInvitationRequested();
 public:
 
     // 事件重写：统一拦截键盘/鼠标/控件事件
@@ -166,6 +170,34 @@ private slots:
     QString buildRtmpPlayUrl(const QString &stream) const;
 
 private:
+#ifdef SMARTMEET_MEETING_UI_CHECK
+    friend class MeetingCheck;
+#endif
+    void setupMeetingSurface();
+    void applyMeetingStyle();
+    void openPanel(QWidget* page);
+    void updateChatComposer();
+    void setFocusFullScreen(bool enabled);
+    void returnToGrid();
+    void focusMember(const QString& stream);
+    void arrangeTiles();
+    void placePreview();
+    void showMeetingNotice(const QString& text);
+    bool surfaceReady = false;
+    bool automaticFloat = false;
+    bool dockWasVisible = false;
+    bool previewEnabled = true;
+    bool changingDock = false;
+    bool startingMedia = false;
+    int gridColumns = 0;
+    int gridCount = -1;
+    Qt::WindowStates priorWindowState;
+    QPointer<QWidget> priorFocus;
+    QLabel* meetingNotice = nullptr;
+    QTimer* noticeTimer = nullptr;
+    QMenu* microphoneMenu = nullptr;
+    QMenu* cameraMenu = nullptr;
+    QAction* recordAction = nullptr;
     ClientSession* workspaceSession=nullptr;
     bool workspaceManaged=false,workspaceWantsMeeting=false,workspaceJoining=false;
     QString workspaceJoinMode;
@@ -217,7 +249,7 @@ private:
         QString label;         // UI 显示名
     };
     QVector<ShareSourceCandidate> buildShareSourceCandidates() const; // 枚举共享源
-    void chooseShareSource();                                          // 弹窗选择共享源
+    bool chooseShareSource(bool starting = false);
 
     // 追加聊天消息到聊天窗口（含去重与时间戳展示）
     void appendChatMessage(const QString &fromStream, const QString &content, qint64 tsMs, bool isSelf, const QString &msgId = QString());
@@ -494,7 +526,9 @@ private:
         QLabel *nameLabel = nullptr;   // 名称标签
         QLabel *avatarLabel = nullptr;
         QLabel *stateLabel = nullptr;  // 状态标签（未推流等）
-        QLabel *cornerBadge = nullptr; // 角标（主持/麦克风/摄像头）
+        QPushButton *focusButton = nullptr;
+        QStackedWidget *surface = nullptr;
+        QLabel *portrait = nullptr;
         QString stream;                // 该卡片绑定的 stream
         bool hasFrame = false;         // 是否已有视频帧
     };
@@ -525,8 +559,6 @@ private:
     QPointer<BeautySettingsDialog> beautyDialog;
     bool preferGpuBeauty = true;
     QString localFaceStatus = QStringLiteral("轮廓效果：未启用");
-    QSlider *beautyStrengthSlider = nullptr; // 强度滑条
-    QLabel *beautyStrengthValueLabel = nullptr; // 强度数值标签
     QToolButton *whiteboardLockButton = nullptr; // 白板锁定按钮（放在此处是因为更多菜单共用）
     bool whiteboardLocked = false; // 白板是否锁定
 

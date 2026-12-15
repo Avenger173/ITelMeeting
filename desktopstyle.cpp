@@ -211,6 +211,90 @@ QIcon icon(Symbol symbol, const QColor& color)
         painter.drawRoundedRect(QRectF(4,2,16,20), 3, 3);
         for (int height : {8,12,16}) painter.drawLine(8, height, height == 16 ? 12 : 16, height);
         break;
+    case Symbol::Mic:
+    case Symbol::Muted:
+        painter.drawRoundedRect(QRectF(9,2,6,13), 3, 3);
+        painter.drawArc(QRectF(5,5,14,14), 180*16, 180*16);
+        painter.drawLine(12,19,12,22);
+        if (symbol == Symbol::Muted) painter.drawLine(3,3,21,21);
+        break;
+    case Symbol::CameraOff:
+        painter.drawPolyline(QPolygonF{{8,5},{16,5},{16,10},{22,7},{22,17},{19,15}});
+        painter.drawPolyline(QPolygonF{{2,7},{2,19},{16,19}});
+        painter.drawLine(3,3,21,21);
+        break;
+    case Symbol::Share:
+        painter.drawRoundedRect(QRectF(2,4,20,16),3,3);
+        painter.drawPolyline(QPolygonF{{8,12},{12,8},{16,12}});
+        painter.drawLine(12,9,12,16);
+        break;
+    case Symbol::Chat:
+        painter.drawPolygon(QPolygonF{{3,4},{21,4},{21,17},{10,17},{5,21},{5,17},{3,17}});
+        painter.drawLine(8,9,16,9);
+        painter.drawLine(8,13,13,13);
+        break;
+    case Symbol::People:
+        painter.drawEllipse(QRectF(5,3,8,8));
+        painter.drawArc(QRectF(2,14,14,12),0,180*16);
+        painter.drawArc(QRectF(12,4,7,7),-70*16,140*16);
+        painter.drawArc(QRectF(12,14,10,11),0,80*16);
+        break;
+    case Symbol::Effects:
+        painter.drawPolygon(QPolygonF{{10,4},{12.5,10},{19,13},{12.5,15.5},{10,22},{7.5,15.5},{1,13},{7.5,10}});
+        painter.drawLine(19,2,19,8);
+        painter.drawLine(16,5,22,5);
+        break;
+    case Symbol::Record:
+        painter.drawEllipse(QRectF(2.5,2.5,19,19));
+        painter.setBrush(color);
+        painter.drawEllipse(QRectF(8,8,8,8));
+        break;
+    case Symbol::Stop:
+        painter.setBrush(color);
+        painter.drawRoundedRect(QRectF(5,5,14,14),2,2);
+        break;
+    case Symbol::More:
+        painter.setBrush(color);
+        for (int center : {5,12,19}) painter.drawEllipse(QPointF(center,12),1.1,1.1);
+        break;
+    case Symbol::Sliders:
+        for (int height : {5,12,19}) {
+            const int pos = height == 12 ? 16 : 8;
+            painter.drawLine(3,height,pos-2,height);
+            painter.drawEllipse(QPointF(pos,height),2,2);
+            painter.drawLine(pos+2,height,21,height);
+        }
+        break;
+    case Symbol::Home:
+        painter.drawPolygon(QPolygonF{{3,10},{12,3},{21,10},{21,21},{15,21},{15,14},{9,14},{9,21},{3,21}});
+        break;
+    case Symbol::Assistant:
+        painter.drawRoundedRect(QRectF(3,7,18,14),5,5);
+        painter.drawLine(12,3,12,7);
+        painter.drawLine(9,13,9,15);
+        painter.drawLine(15,13,15,15);
+        break;
+    case Symbol::Panel:
+        painter.drawRoundedRect(QRectF(2,4,20,16),3,3);
+        painter.drawLine(15,4,15,20);
+        break;
+    case Symbol::Grid:
+        for (int left : {3,14}) for (int top : {3,14}) painter.drawRoundedRect(QRectF(left,top,7,7),1,1);
+        break;
+    case Symbol::Expand:
+    case Symbol::Collapse:
+        for (int turn = 0; turn < 4; ++turn) {
+            painter.drawPolyline(symbol == Symbol::Expand ? QPolygonF{{3,9},{3,3},{9,3}}
+                                                           : QPolygonF{{3,9},{9,9},{9,3}});
+            painter.translate(24,0);
+            painter.rotate(90);
+        }
+        break;
+    case Symbol::Leave:
+        painter.drawPolyline(QPolygonF{{12,3},{4,3},{4,21},{12,21}});
+        painter.drawLine(10,12,22,12);
+        painter.drawPolyline(QPolygonF{{17,7},{22,12},{17,17}});
+        break;
     }
     painter.end();
     return QIcon(image);

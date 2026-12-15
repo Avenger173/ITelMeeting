@@ -27,7 +27,6 @@
 #include <QRandomGenerator>
 #include <QInputDialog>
 #include <QMenu>
-#include <QMenuBar>
 #include <QVBoxLayout>
 #include <QGridLayout>
 #include <QLineEdit>
@@ -35,7 +34,6 @@
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QToolButton>
-#include <QSlider>
 #include <QSignalBlocker>
 #include <QHostAddress>
 #include <QNetworkProxy>
@@ -163,10 +161,15 @@ MainWindow::MainWindow(QWidget *parent)
     });
     //初始化UI
     setupSignalUi();
+    auto* devices = new QMenu(QStringLiteral("音视频设备"), ui->deviceMenuButton);
+    ui->deviceMenuButton->setMenu(devices);
+    microphoneMenu = devices->addMenu(QStringLiteral("麦克风"));
+    cameraMenu = devices->addMenu(QStringLiteral("摄像头"));
     setupBottomMenus();
     setupRemoteGridUi();
     refreshRemoteTiles();
     setupMeetingStatsUi();
+    setupMeetingSurface();
     setupLoginUi();
     aiSegmentationClient = new AiSegmentationClient(this);
     aiSegmentationClient->configure(aiVirtualBackgroundEnabled
@@ -221,26 +224,26 @@ MainWindow::MainWindow(QWidget *parent)
         appendRoomEvent("AI 助手未启用");
     }
     if (audioDenoiseEnabled) {
-        appendRoomEvent(QString("A4 麦克风降噪已按配置启用：%1")
+        appendRoomEvent(QString("麦克风降噪已按配置启用：%1")
                             .arg(audioDenoiseMode == QStringLiteral("strong")
                                      ? QStringLiteral("增强")
                                      : QStringLiteral("标准")));
     }
     if (aiVirtualBackgroundEnabled) {
         if (aiVirtualBackgroundMode == QStringLiteral("blur")) {
-            appendRoomEvent(QString("A2 虚拟背景已按配置启用：背景虚化（强度%1）").arg(aiVirtualBackgroundBlurStrength));
+            appendRoomEvent(QString("虚拟背景已按配置启用：背景虚化（强度%1）").arg(aiVirtualBackgroundBlurStrength));
         } else if (aiVirtualBackgroundMode == QStringLiteral("color")) {
-            appendRoomEvent(QString("A2 虚拟背景已按配置启用：纯色背景（%1）")
+            appendRoomEvent(QString("虚拟背景已按配置启用：纯色背景（%1）")
                                 .arg(aiVirtualBackgroundColor.name(QColor::HexRgb)));
         } else if (aiVirtualBackgroundMode == QStringLiteral("image") && !aiVirtualBackgroundImage.isNull()) {
-            appendRoomEvent(QString("A2 虚拟背景已按配置启用：图片背景（%1）")
+            appendRoomEvent(QString("虚拟背景已按配置启用：图片背景（%1）")
                                 .arg(aiVirtualBackgroundImagePath.isEmpty()
                                          ? QStringLiteral("已选图片")
                                          : QFileInfo(aiVirtualBackgroundImagePath).fileName()));
         }
     }
     if (aiDetectionEnabled && aiDetectionPreviewEnabled) {
-        appendRoomEvent(QString("A3 目标检测调试已启用：%1 | 间隔=%2帧")
+        appendRoomEvent(QString("本机目标检测已启用：%1 | 间隔=%2帧")
                             .arg(aiServiceBaseUrl, QString::number(aiDetectionRequestInterval)));
     }
     //信令自动重连定时器
@@ -277,6 +280,7 @@ MainWindow::~MainWindow()
     }
     // 移除所有尚未处理的、发送给当前窗口的事件，Qt 事件队列中可能还有未处理的事件，析构后处理会崩溃，这里主动清理
     QCoreApplication::removePostedEvents(this);
+    surfaceReady = false;
     //安全释放UI资源
     auto tmp=ui;
     ui=nullptr;
@@ -504,225 +508,16 @@ QString MainWindow::buildRtmpPlayUrl(const QString &stream) const
     return buildStreamUrl(rtmpPlayBaseUrl, stream);
 }
 
-bool MainWindow::isCompactMeetingLayout() const
-{
-    return width() < 1420;
-}
-
-bool MainWindow::isUltraCompactMeetingLayout() const
-{
-    return width() < 1240;
-}
-
-void MainWindow::updateMeetingHeaderUi()
-{
-    if (!ui) return;
-
-    const bool compact = isCompactMeetingLayout();
-    const bool connecting = signalSocket
-                            && (signalSocket->state() == QAbstractSocket::ConnectingState
-                                || signalSocket->state() == QAbstractSocket::HostLookupState);
-
-    if (auto *meetingTitleLabel = findChild<QLabel*>("meetingTitleLabel")) {
-        meetingTitleLabel->setVisible(!compact);
-    }
-
-    if (auto *meetingCodeLabel = findChild<QLabel*>("meetingCodeLabel")) {
-        QString codeText = compact ? QStringLiteral("房: --") : QStringLiteral("房间: --");
-        if (!roomId.isEmpty()) {
-            codeText = compact
-                           ? QStringLiteral("房: %1").arg(roomId)
-                           : QStringLiteral("房间: %1").arg(roomId);
-            if (!compact && !selfStream.isEmpty()) {
-                codeText += QStringLiteral("  我: %1").arg(selfStream);
-            }
-        }
-        meetingCodeLabel->setText(codeText);
-        meetingCodeLabel->setToolTip(selfStream.isEmpty()
-                                         ? codeText
-                                         : QStringLiteral("房间: %1\n我的流: %2").arg(roomId, selfStream));
-    }
-
-    if (auto *signalBadgeLabel = findChild<QLabel*>("signalBadgeLabel")) {
-        QString signalText;
-        if (signalConnected) signalText = compact ? QStringLiteral("在线") : QStringLiteral("信令在线");
-        else if (connecting) signalText = compact ? QStringLiteral("连接中") : QStringLiteral("信令连接中");
-        else signalText = compact ? QStringLiteral("离线") : QStringLiteral("信令离线");
-        signalBadgeLabel->setText(signalText);
-        if (sharedRecorderState != "off") {
-            const QString recorderText = sharedRecorderState == "receiving" ? QStringLiteral("共享音轨记录中") : QStringLiteral("共享记录器准备中");
-            signalBadgeLabel->setText(signalText+" | "+recorderText);
-        }
-        signalBadgeLabel->setToolTip(signalText);
-    }
-
-    if (auto *shareBadgeLabel = findChild<QLabel*>("shareBadgeLabel")) {
-        QString shareText;
-        if (shareSourcePending) {
-            shareText = QStringLiteral("视频源切换中");
-        } else if (localScreenShareOn) {
-            shareText = compact
-                            ? QStringLiteral("共享中")
-                            : QStringLiteral("共享:%1").arg(shareSourceName.isEmpty() ? QStringLiteral("屏幕") : shareSourceName);
-        } else {
-            shareText = compact ? QStringLiteral("未共享") : QStringLiteral("共享:关");
-        }
-        shareBadgeLabel->setText(shareText);
-        shareBadgeLabel->setToolTip(shareSourcePending ? QStringLiteral("正在切换视频源，请稍候") : localScreenShareOn
-                                        ? QStringLiteral("当前共享源: %1").arg(shareSourceName.isEmpty() ? QStringLiteral("屏幕") : shareSourceName)
-                                        : QStringLiteral("当前未开启屏幕共享"));
-    }
-}
-
-void MainWindow::updatePrimaryActionTexts()
-{
-    if (!ui) return;
-
-    const bool compact = isCompactMeetingLayout();
-    const bool connecting = signalSocket
-                            && (signalSocket->state() == QAbstractSocket::ConnectingState
-                                || signalSocket->state() == QAbstractSocket::HostLookupState);
-
-    if (ui->startReceiveButton) {
-        QString text;
-        if (signalConnected) text = compact ? QStringLiteral("断开") : QStringLiteral("断开信令");
-        else if (connecting) text = compact ? QStringLiteral("连接中") : QStringLiteral("连接中...");
-        else text = compact ? QStringLiteral("连接") : QStringLiteral("连接信令");
-        ui->startReceiveButton->setText(text);
-        ui->startReceiveButton->setToolTip(signalConnected
-                                               ? QStringLiteral("断开信令连接")
-                                               : QStringLiteral("连接信令服务器"));
-        if(workspaceManaged){ui->startReceiveButton->setText(workspaceWantsMeeting?QStringLiteral("离开会议"):QStringLiteral("尚未入会"));ui->startReceiveButton->setToolTip(QStringLiteral("离开本场会议，不退出软件账号"));}
-    }
-    if (ui->logoutButton) {
-        ui->logoutButton->setText(compact ? QStringLiteral("退出") : QStringLiteral("退出登录"));
-        ui->logoutButton->setToolTip(QStringLiteral("退出当前登录账号"));
-    }
-    if (ui->startMeetingButton) {
-        ui->startMeetingButton->setText(compact ? QStringLiteral("开始") : QStringLiteral("开始会议"));
-        if(workspaceManaged)ui->startMeetingButton->setText(QStringLiteral("开启音视频"));
-        ui->startMeetingButton->setToolTip(QStringLiteral("启动采集、编码与推流"));
-    }
-    if (ui->stopMeetingButton) {
-        ui->stopMeetingButton->setText(compact ? QStringLiteral("结束") : QStringLiteral("结束会议"));
-        ui->stopMeetingButton->setToolTip(QStringLiteral("结束会议并释放音视频资源"));
-    }
-    if (ui->captureImageButton) {
-        ui->captureImageButton->setToolTip(QStringLiteral("保存当前焦点画面或本地画面"));
-    }
-    if (ui->startRecordButton) {
-        ui->startRecordButton->setText(compact ? QStringLiteral("录制") : QStringLiteral("开始AV录制"));
-        ui->startRecordButton->setToolTip(QStringLiteral("开始录制当前会议音视频"));
-    }
-    if (ui->stopRecordButton) {
-        ui->stopRecordButton->setText(compact ? QStringLiteral("停录") : QStringLiteral("停止AV录制"));
-        ui->stopRecordButton->setToolTip(QStringLiteral("停止录制并保存文件"));
-    }
-}
-
-void MainWindow::updateRoomPanelToggleText()
-{
-    if (auto *roomPanelToggleButton = findChild<QToolButton*>("roomPanelToggleButton")) {
-        const bool visible = roomDock && roomDock->isVisible();
-        const bool compact = isCompactMeetingLayout();
-        roomPanelToggleButton->setText(compact
-                                           ? QStringLiteral("侧栏")
-                                           : (visible ? QStringLiteral("收起侧栏") : QStringLiteral("展开侧栏")));
-        roomPanelToggleButton->setToolTip(visible
-                                              ? QStringLiteral("收起右侧成员/聊天/白板侧栏")
-                                              : QStringLiteral("展开右侧成员/聊天/白板侧栏"));
-    }
-}
-
-void MainWindow::updateRoomDockPresentation()
-{
-    if (!roomDock) return;
-
-    auto *tabs = findChild<QTabWidget*>("roomTabWidget");
-    const bool compact = isCompactMeetingLayout();
-    const bool ultraCompact = isUltraCompactMeetingLayout();
-
-    int minDock = ultraCompact ? 248 : (compact ? 270 : 300);
-    int maxDock = ultraCompact ? 320 : (compact ? 350 : 380);
-
-    if (tabs) {
-        QWidget *current = tabs->currentWidget();
-        const QString name = current ? current->objectName() : QString();
-        if (name == QStringLiteral("chatTab")) {
-            minDock = ultraCompact ? 268 : (compact ? 290 : 320);
-            maxDock = ultraCompact ? 340 : (compact ? 370 : 400);
-            roomDock->setWindowTitle(QStringLiteral("聊天与消息"));
-        } else if (name == QStringLiteral("whiteboardTab")) {
-            minDock = ultraCompact ? 300 : (compact ? 330 : 360);
-            maxDock = ultraCompact ? 380 : (compact ? 410 : 440);
-            roomDock->setWindowTitle(QStringLiteral("协作白板"));
-        } else if (name == QStringLiteral("eventTab")) {
-            minDock = ultraCompact ? 252 : (compact ? 274 : 300);
-            maxDock = ultraCompact ? 326 : (compact ? 352 : 380);
-            roomDock->setWindowTitle(QStringLiteral("事件与成员"));
-        } else {
-            roomDock->setWindowTitle(QStringLiteral("房间成员"));
-        }
-    }
-
-    roomDock->setMinimumWidth(minDock);
-    roomDock->setMaximumWidth(maxDock);
-    if (roomDock->isVisible() && !roomDock->isFloating()) {
-        const int targetWidth = qBound(minDock, roomDock->width(), maxDock);
-        roomDock->resize(targetWidth, roomDock->height());
-        resizeDocks({roomDock}, {targetWidth}, Qt::Horizontal);
-    }
-}
-
-void MainWindow::applyResponsiveLayout()
-{
-    if (!ui) return;
-
-    const bool compact = isCompactMeetingLayout();
-    const bool ultraCompact = isUltraCompactMeetingLayout();
-
-    updateRoomDockPresentation();
-
-    if (QWidget *localSide = findChild<QWidget*>("localSideFrame")) {
-        localSide->setMinimumWidth(compact ? 148 : 172);
-        localSide->setMaximumWidth(ultraCompact ? 210 : 320);
-    }
-    if (QWidget *localHint = findChild<QWidget*>("localHintFrame")) {
-        localHint->setVisible(!compact);
-    }
-
-    if (QWidget *deviceFrame = findChild<QWidget*>("deviceEdgeFrame")) {
-        deviceFrame->setMinimumWidth(compact ? 150 : 188);
-        deviceFrame->setMaximumWidth(compact ? 210 : 260);
-    }
-    if (QWidget *deviceTitle = findChild<QWidget*>("deviceEdgeTitle")) {
-        deviceTitle->setVisible(!compact);
-    }
-    if (QWidget *ctrlSep1 = findChild<QWidget*>("ctrlSep1")) {
-        ctrlSep1->setVisible(!ultraCompact);
-    }
-    if (QWidget *ctrlSep2 = findChild<QWidget*>("ctrlSep2")) {
-        ctrlSep2->setVisible(!ultraCompact);
-    }
-
-    if (QWidget *beautyStrengthFrame = findChild<QWidget*>("beautyStrengthFrame")) {
-        beautyStrengthFrame->setVisible(!ultraCompact);
-    }
-
-    updateMeetingHeaderUi();
-    updatePrimaryActionTexts();
-    updateRoomPanelToggleText();
-    updateMeetingStatsUi();
-}
-
 // 开始会议主流程：启动采集、编码、推流并同步状态
 void MainWindow::on_startMeetingButton_clicked()
 {
+    if (videoWorker || videoThread || startingMedia) return;
     if(workspaceManaged&&(!workspaceWantsMeeting||workspaceJoining)){emit workspaceStatus(QStringLiteral("请先在首页加入会议。"));return;}
     if (rtcEnabled && (!signalAuthed || !memberStates.contains(selfStream))) {
         appendRoomEvent("请先登录并加入房间，再开始音视频");
         return;
     }
+    startingMedia = true;
     localScreenShareOn=false;
     meetingStopped = false;
     audioStopped = false;
@@ -741,13 +536,9 @@ void MainWindow::on_startMeetingButton_clicked()
     updateMeetingStatsUi();
     refreshSelfControlActions();
 
-    if (videoWorker || videoThread) {
-        qInfo() << "[Mainwindow] 会议已启动（重复启动忽略）";
-        return;
-    }
-
     if (!ensureRoomIdentity(false)) {
-        qWarning() << "[Room] 房间身份初始化失败";
+        startingMedia = false;
+        updatePrimaryActionTexts();
         return;
     }
     appendRoomEvent(QString("房间: %1 用户流: %2").arg(roomId, selfStream));
@@ -784,13 +575,15 @@ void MainWindow::on_startMeetingButton_clicked()
             if(!self) return;
             if(self->meetingStopped) return;
             if(!localLabel) return;
-            localLabel->setFrame(img,self->aiDetectionPreviewOverlays());
             self->requestAiDetectionPreview(img);
-            if (self->rtcEnabled) {
-                self->latestRemoteFrames.insert(self->selfStream, img);
-                self->applyTileFrame(self->selfStream, img);
-                if (self->focusMode && self->focusedStream == self->selfStream && self->ui->remoteVideolabel)
-                    self->ui->remoteVideolabel->setFrame(img);
+            if (self->localVideoOn) {
+                if (localLabel->isVisible()) localLabel->setFrame(img, self->aiDetectionPreviewOverlays());
+                if (self->rtcEnabled) {
+                    self->latestRemoteFrames.insert(self->selfStream, img);
+                    self->applyTileFrame(self->selfStream, img);
+                    if (self->focusMode && self->focusedStream == self->selfStream)
+                        self->ui->remoteVideolabel->setFrame(img, self->aiDetectionPreviewOverlays());
+                }
             }
             if (self->camRecording && self->recorder && self->recorder->isOpen()) {
                 self->recorder->pushVideoFrame(img);
@@ -823,9 +616,13 @@ void MainWindow::on_startMeetingButton_clicked()
             videoWorker = nullptr;
             videoThread->deleteLater();
             videoThread = nullptr;
+            startingMedia = false;
+            updatePrimaryActionTexts();
             return;
         }
 
+        startingMedia = false;
+        updatePrimaryActionTexts();
         videoThread->start(QThread::HighPriority);  //高优先级启动线程
         applyLocalVideoSource();
         applyBeautyToWorker();
@@ -1024,6 +821,9 @@ void MainWindow::on_stopMeetingButton_clicked()
         return;
     }
     meetingStopped = true;
+    roomDock->hide();
+    chatInputEdit->clear();
+    previewEnabled = true;
     localFaceStatus = QStringLiteral("轮廓效果：会议已停止");
     if (beautyDialog) beautyDialog->setFaceStatus(localFaceStatus);
     manualSignalDisconnect = true;
@@ -1133,17 +933,10 @@ void MainWindow::on_stopMeetingButton_clicked()
     currentRemoteStream.clear();
     focusedStream.clear();
     focusMode = false;
-    if (focusPreviewFullScreen) {
-        focusPreviewFullScreen = false;
-        showNormal();
-        if (roomDock) roomDock->show();
-        if (auto *topBar = findChild<QWidget*>("topBarFrame")) topBar->show();
-        if (auto *bottomBar = findChild<QWidget*>("bottomControlFrame")) bottomBar->show();
-        if (auto *localSide = findChild<QWidget*>("localSideFrame")) localSide->show();
-        if (menuBar()) menuBar()->show();
-        if (statusBar()) statusBar()->show();
-        syncRemoteContainerGeometry();
-    }
+    setFocusFullScreen(false);
+    ui->localVideolabel->clear();
+    sharedRecorderState = "off";
+    if (meetingNotice) meetingNotice->hide();
     refreshRoomUserList();
     clearAllTileFrames();
     latestRemoteFrames.clear();
@@ -1466,8 +1259,8 @@ QVector<VideoOverlay> MainWindow::aiDetectionPreviewOverlays() const
     }
 
     const QString badgeText = latestAiDetections.isEmpty()
-                                  ? QStringLiteral("A3 YOLO: 无目标  %1ms").arg(latestAiDetectionLatencyMs)
-                                  : QStringLiteral("A3 YOLO: %1 项  %2ms")
+                                  ? QStringLiteral("本机检测: 无目标  %1ms").arg(latestAiDetectionLatencyMs)
+                                  : QStringLiteral("本机检测: %1 项  %2ms")
                                         .arg(latestAiDetections.size())
                                         .arg(latestAiDetectionLatencyMs);
     overlays.append({{},badgeText,true});
@@ -1528,11 +1321,11 @@ void MainWindow::setAudioDenoiseMode(const QString &modeName)
     if (!changed) return;
 
     if (!enabled) {
-        appendRoomEvent(QStringLiteral("A4 麦克风降噪已关闭"));
+        appendRoomEvent(QStringLiteral("麦克风降噪已关闭"));
         return;
     }
 
-    appendRoomEvent(QStringLiteral("A4 麦克风降噪已开启：%1")
+    appendRoomEvent(QStringLiteral("麦克风降噪已开启：%1")
                         .arg(normalized == QStringLiteral("strong")
                                  ? QStringLiteral("增强")
                                  : QStringLiteral("标准")));
@@ -1553,21 +1346,21 @@ void MainWindow::setAiDetectionPreviewEnabled(bool enabled)
     if (!changed) return;
 
     if (!normalized) {
-        appendRoomEvent(QStringLiteral("A3 目标检测已关闭"));
+        appendRoomEvent(QStringLiteral("目标检测已关闭"));
         return;
     }
 
     if (localScreenShareOn) {
-        appendRoomEvent(QStringLiteral("A3 目标检测已开启：本地预览调试（共享中暂挂起）"));
+        appendRoomEvent(QStringLiteral("目标检测已开启，共享期间暂停"));
         return;
     }
 
     if (isAiVirtualBackgroundEffectActive()) {
-        appendRoomEvent(QStringLiteral("A3 目标检测已开启：本地预览调试（虚拟背景中暂挂起）"));
+        appendRoomEvent(QStringLiteral("目标检测已开启，使用虚拟背景时暂停"));
         return;
     }
 
-    appendRoomEvent(QStringLiteral("A3 目标检测已开启：本地预览调试"));
+    appendRoomEvent(QStringLiteral("已在本机预览中显示检测框"));
 }
 
 void MainWindow::setAiVirtualBackgroundMode(const QString &modeName)
@@ -1680,12 +1473,7 @@ void MainWindow::chooseAiVirtualBackgroundImage()
 void MainWindow::setBeautyMode(const QString &modeName, int level)
 {
     localBeautyMode=modeName;
-    int sliderLevel=localBeautyLevel;
-    if(beautyStrengthSlider){
-        sliderLevel=qBound(0,beautyStrengthSlider->value(),100);
-    }
-    int finalLevel=(level>=0)?qBound(0,level,100):sliderLevel;
-
+    const int finalLevel = level >= 0 ? qBound(0,level,100) : (localBeautyLevel > 0 ? localBeautyLevel : 60);
     if(modeName=="关闭"){
         localBeautyStyle=0;
         localBeautyLevel=0;
@@ -1700,12 +1488,6 @@ void MainWindow::setBeautyMode(const QString &modeName, int level)
         else localBeautyStyle=1;
 
         localBeautyLevel=qBound(1,finalLevel,100);
-        if(beautyStrengthSlider && beautyStrengthSlider->value()!=localBeautyLevel){
-            beautyStrengthSlider->setValue(localBeautyLevel);
-        }
-    }
-    if(beautyStrengthValueLabel){
-        beautyStrengthValueLabel->setText(QString::number(localBeautyLevel));
     }
     applyBeautyToWorker();
     if(localBeautyStyle<=0){
@@ -1760,7 +1542,9 @@ void MainWindow::setupWhiteboardUi()
                 appendRoomEvent("仅主持人/联席主持人可清空白板");
                 return;
             }
-            clearWhiteboard(true,selfStream);
+            if (QMessageBox::question(this, "清空白板", "将清空所有成员的笔迹，无法撤销。继续吗？",
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes
+                && canClearWhiteboard()) clearWhiteboard(true,selfStream);
         });
         whiteboardClearButton->setEnabled(canClearWhiteboard());
     }
@@ -2077,7 +1861,7 @@ void MainWindow::applyWhiteboardLockUi()
         QSignalBlocker guard(whiteboardLockButton);
         whiteboardLockButton->setChecked(whiteboardLocked);
         whiteboardLockButton->setEnabled(canManage);
-        whiteboardLockButton->setText(whiteboardLocked ? "白板已锁":"白板解锁");
+        whiteboardLockButton->setText(whiteboardLocked ? (canManage ? "解锁白板" : "已锁定 · 只读") : "锁定白板");
     }
     const bool canWrite = canWriteWhiteboard();
     if(whiteboardPenButton){
@@ -2441,7 +2225,11 @@ void MainWindow::sendSignalAuthRegister()
 void MainWindow::on_startRecordButton_clicked()
 {
     if (recorder && recorder->isOpen()) {
-        QMessageBox::information(this, "正在录制", "请先停止当前录制，再开始新的录制。");
+        finishRecording(true);
+        return;
+    }
+    if (!videoWorker && (!rtcEnabled || !focusMode || !memberStates.value(focusedStream).pub)) {
+        showMeetingNotice("请先开启音视频，或聚焦一位已开启音视频的成员再录制");
         return;
     }
 
@@ -2467,7 +2255,7 @@ void MainWindow::on_startRecordButton_clicked()
     dialog.setDefaultSuffix("mp4");
     dialog.selectFile(suggestedName);
     if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return;
-    if (shuttingDown) return;
+    if (shuttingDown || meetingStopped) return;
 
     const QFileInfo selected(dialog.selectedFiles().first());
     if (selected.suffix().compare("mp4", Qt::CaseInsensitive) != 0) {
@@ -2496,6 +2284,7 @@ void MainWindow::on_startRecordButton_clicked()
     prefs.setValue("recording/last_directory", selected.absolutePath());
     camRecording = true;
     isRecording = true;
+    updatePrimaryActionTexts();
     appendRoomEvent(QString("开始录制：%1").arg(QDir::toNativeSeparators(filename)));
 }
 
@@ -2545,6 +2334,7 @@ void MainWindow::finishRecording(bool showSavedDialog)
 {
     camRecording = false;
     isRecording = false;
+    updatePrimaryActionTexts();
     if (!recorder || !recorder->isOpen()) return;
     recorder->close();
     const QString filename = recordingFilePath;
@@ -2932,138 +2722,16 @@ void MainWindow::setupSignalUi()
     whiteboardLockButton=findChild<QToolButton*>("whiteboardLockButton");
     setupWhiteboardUi();
 
-    // 若 UI 尚未放入这些控件，则回退到代码创建，保证兼容旧 ui 文件。
-    if (!roomDock || !signalStateLabel || !roomCountLabel || !roomUserList || !roomEventLog) {
-        roomDock = new QDockWidget("房间成员", this);
-        roomDock->setObjectName("roomDock");
-
-        QWidget *panel = new QWidget(roomDock);
-        QVBoxLayout *layout = new QVBoxLayout(panel);
-        layout->setContentsMargins(8, 8, 8, 8);
-        layout->setSpacing(6);
-
-        signalStateLabel = new QLabel("信令: 未连接", panel);
-        signalStateLabel->setObjectName("signalStateLabel");
-        roomCountLabel = new QLabel("在线: 0", panel);
-        roomCountLabel->setObjectName("roomCountLabel");
-        roomUserList = new QListWidget(panel);
-        roomUserList->setObjectName("roomUserList");
-        roomUserList->setContextMenuPolicy(Qt::CustomContextMenu);
-        roomEventLog = new QPlainTextEdit(panel);
-        roomEventLog->setObjectName("roomEventLog");
-        roomEventLog->setReadOnly(true);
-        roomEventLog->setMaximumBlockCount(200);
-        roomEventLog->setPlaceholderText("会议事件日志");
-
-        layout->addWidget(signalStateLabel);
-        layout->addWidget(roomCountLabel);
-        layout->addWidget(roomUserList, 1);
-        layout->addWidget(roomEventLog, 1);
-        panel->setLayout(layout);
-
-        roomDock->setWidget(panel);
-        addDockWidget(Qt::RightDockWidgetArea, roomDock);
-    } else {
-        roomUserList->setContextMenuPolicy(Qt::CustomContextMenu);
-        roomEventLog->setReadOnly(true);
-        roomEventLog->setMaximumBlockCount(200);
-    }
-
-    if (roomDock) {
-        roomDock->setMinimumWidth(300);
-        roomDock->setMaximumWidth(420);
-        roomDock->setAllowedAreas(Qt::RightDockWidgetArea);
-        roomDock->setFeatures(QDockWidget::DockWidgetClosable
-                              | QDockWidget::DockWidgetMovable
-                              | QDockWidget::DockWidgetFloatable);
-    }
-    if (auto *roomPanelToggleButton = findChild<QToolButton*>("roomPanelToggleButton")) {
-        auto syncRoomPanelToggle = [this, roomPanelToggleButton]() {
-            const bool visible = roomDock && roomDock->isVisible();
-            QSignalBlocker blocker(roomPanelToggleButton);
-            roomPanelToggleButton->setChecked(visible);
-            updateRoomPanelToggleText();
-            updateRoomDockPresentation();
-        };
-        disconnect(roomPanelToggleButton, nullptr, this, nullptr);
-        connect(roomPanelToggleButton, &QToolButton::clicked, this, [this, syncRoomPanelToggle](bool checked) {
-            if (!roomDock) return;
-            roomDock->setVisible(checked);
-            if (checked) {
-                roomDock->raise();
-            }
-            syncRoomPanelToggle();
-        });
-        if (roomDock) {
-            disconnect(roomDock, nullptr, this, nullptr);
-            connect(roomDock, &QDockWidget::visibilityChanged, this, [syncRoomPanelToggle](bool) {
-                syncRoomPanelToggle();
-            });
-        }
-        syncRoomPanelToggle();
-    }
-    if (auto *tabs = findChild<QTabWidget*>("roomTabWidget")) {
-        disconnect(tabs, nullptr, this, nullptr);
-        connect(tabs, &QTabWidget::currentChanged, this, [this](int) {
-            updateRoomDockPresentation();
-        });
-    }
-    applyResponsiveLayout();
-    if (auto *tabs = findChild<QTabWidget*>("roomTabWidget")) {
-        if (tabs->currentIndex() < 0 || tabs->currentIndex() == 3) {
-            tabs->setCurrentIndex(0);
-        }
-    }
-
-    // M3: 聊天输入区初始化（优先使用 chatTab；兼容旧 UI 时回退到 eventTab）。
-    if (!chatMessageLog) {
-        if(auto* chatTab=findChild<QWidget*>("chatTab")){chatMessageLog=new QTextBrowser(chatTab);chatMessageLog->setObjectName("chatMessageLog");chatMessageLog->setDocument(new AssistantDocument(chatMessageLog));chatMessageLog->setOpenLinks(false);if(chatTab->layout())chatTab->layout()->addWidget(chatMessageLog);}
-    }
-    if (!chatInputEdit || !sendChatButton || !askAiButton) {
-        QWidget *chatTab = findChild<QWidget*>("chatTab");
-        auto *chatLayout = chatTab ? qobject_cast<QVBoxLayout*>(chatTab->layout()) : nullptr;
-        if (!chatLayout) {
-            QWidget *eventTab = findChild<QWidget*>("eventTab");
-            chatLayout = eventTab ? qobject_cast<QVBoxLayout*>(eventTab->layout()) : nullptr;
-            chatTab = eventTab;
-        }
-        if (chatLayout) {
-            QWidget *parentWidget = chatTab ? chatTab : this;
-            auto *chatRow = new QHBoxLayout;
-            chatRow->setSpacing(6);
-
-            chatInputEdit = new QTextEdit(parentWidget);
-            chatInputEdit->setObjectName("chatInputEdit");
-            chatInputEdit->setPlaceholderText(QStringLiteral("输入消息，Enter发送，Shift+Enter换行，@AI 提问助手"));
-            chatInputEdit->setAcceptRichText(false);
-            chatInputEdit->setFixedHeight(56);
-
-            askAiButton = new QPushButton(aiAssistantName, parentWidget);
-            askAiButton->setObjectName("askAiButton");
-            askAiButton->setMinimumWidth(72);
-
-            sendChatButton = new QPushButton(QStringLiteral("发送"), parentWidget);
-            sendChatButton->setObjectName("sendChatButton");
-            sendChatButton->setMinimumWidth(56);
-
-            chatRow->addWidget(chatInputEdit, 1);
-            chatRow->addWidget(askAiButton, 0);
-            chatRow->addWidget(sendChatButton, 0);
-
-            chatLayout->addLayout(chatRow);
-        }
-    }
+    roomUserList->setContextMenuPolicy(Qt::CustomContextMenu);
+    roomEventLog->setMaximumBlockCount(200);
     if (sendChatButton) {
         connect(sendChatButton, &QPushButton::clicked, this, &MainWindow::onSendChatClicked, Qt::UniqueConnection);
     }
     if (askAiButton) {
         connect(askAiButton, &QPushButton::clicked, this, &MainWindow::onAskAiClicked, Qt::UniqueConnection);
     }
-    if (chatInputEdit) {
-        chatInputEdit->setAcceptRichText(false);
-        chatInputEdit->installEventFilter(this);
-        chatInputEdit->setPlaceholderText(QStringLiteral("输入消息，Enter发送，Shift+Enter换行，@AI 提问助手"));
-    }
+    chatInputEdit->installEventFilter(this);
+    chatInputEdit->setPlaceholderText(QStringLiteral("输入消息，Shift + Enter 换行"));
     updateAiAssistantUi();
 
 
@@ -3085,12 +2753,12 @@ void MainWindow::setupSignalUi()
                 chatHistoryStatus = new QLabel(QStringLiteral("入会后自动同步本场记录"),chatMessageLog->parentWidget());
                 chatHistoryStatus->setObjectName("chatHistoryStatus");
                 chatHistoryStatus->setWordWrap(true);
-                chatHistoryStatus->setStyleSheet("color:#aabbd6;");
+                chatHistoryStatus->setProperty("role", "hint");
                 auto* syncButton = new QToolButton(chatMessageLog->parentWidget());
                 syncButton->setObjectName("syncChatHistoryButton");
                 syncButton->setText(QStringLiteral("同步记录"));
                 syncButton->setToolTip(QStringLiteral("补取本场公开聊天，不包含私人 AI 问答"));
-                syncButton->setStyleSheet("QToolButton{background:#344766;color:#f3f7ff;border:1px solid #4e648c;border-radius:5px;padding:5px 9px;} QToolButton:hover{background:#45618a;}");
+                syncButton->setProperty("role", "link");
                 historyRow->addWidget(chatHistoryStatus,1);
                 historyRow->addWidget(syncButton);
                 layout->insertLayout(0,historyRow);
@@ -3104,6 +2772,7 @@ void MainWindow::setupSignalUi()
         connect(meetingChat,&MeetingChatClient::sessionChanged,this,[this]{
             seenChatMsgIds.clear();
             pendingChatMessages.clear();
+            chatInputEdit->clear();
             if (chatMessageLog) chatMessageLog->clear();
         });
         connect(meetingChat,&MeetingChatClient::messageReady,this,[this](const QJsonObject& message){
@@ -3125,11 +2794,11 @@ void MainWindow::setupSignalUi()
             transcriptHistoryStatus = new QLabel(QStringLiteral("主持人开启后记录公开音轨；识别结果可能有误"),page);
             transcriptHistoryStatus->setObjectName("transcriptHistoryStatus");
             transcriptHistoryStatus->setWordWrap(true);
-            transcriptHistoryStatus->setStyleSheet("color:#b9cbe6;");
+            transcriptHistoryStatus->setProperty("role", "hint");
             auto* sync = new QToolButton(page);
             sync->setObjectName("syncTranscriptButton");
             sync->setText(QStringLiteral("同步转写"));
-            sync->setStyleSheet("QToolButton{background:#344766;color:#f3f7ff;border:1px solid #4e648c;border-radius:5px;padding:5px 9px;}");
+            sync->setProperty("role", "link");
             auto* row = new QHBoxLayout;
             row->addWidget(transcriptHistoryStatus,1);
             row->addWidget(sync);
@@ -3139,7 +2808,7 @@ void MainWindow::setupSignalUi()
             transcriptLog->setReadOnly(true);
             transcriptLog->setDocument(new AssistantDocument(transcriptLog));transcriptLog->setOpenLinks(false);transcriptLog->setOpenExternalLinks(false);transcriptLog->document()->setMaximumBlockCount(1000);
             transcriptLog->setPlaceholderText(QStringLiteral("尚无转写。开启前的发言不会补录；本页与聊天、私人 AI 问答分开。"));
-            transcriptLog->setStyleSheet("QTextBrowser{background:#101722;color:#e2edff;border:1px solid #344766;border-radius:5px;padding:6px;} QScrollBar:vertical{background:#1f2b40;width:12px;} QScrollBar::handle:vertical{background:#7188ae;min-height:28px;border-radius:4px;} QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}");
+            transcriptLog->setAccessibleName("本场共享转写");
             layout->addWidget(transcriptLog,1);
             tabs->addTab(page,QStringLiteral("转写"));
             connect(sync,&QToolButton::clicked,meetingTranscript,&MeetingChatClient::synchronize);
@@ -3158,7 +2827,22 @@ void MainWindow::setupSignalUi()
     }
     connect(roomUserList, &QListWidget::itemDoubleClicked, this, &MainWindow::onRoomUserDoubleClicked, Qt::UniqueConnection);
     connect(roomUserList, &QListWidget::customContextMenuRequested, this, &MainWindow::onRoomListContextMenu, Qt::UniqueConnection);
-    connect(AvatarStore::instance(),&AvatarStore::changed,roomUserList,[this](const QString& user){for(int index=0;index<roomUserList->count();++index){auto* item=roomUserList->item(index);const auto member=memberStates.value(item->data(Qt::UserRole).toString());if(user.isEmpty()||member.user==user)item->setIcon(AvatarStore::instance()->icon(member.user));}for(auto& tile:remoteTiles){const auto member=memberStates.value(tile.stream);if(tile.avatarLabel&&!tile.stream.isEmpty()&&(user.isEmpty()||member.user==user)){auto picture=QPixmap::fromImage(AvatarStore::instance()->image(member.user,48));picture.setDevicePixelRatio(2);tile.avatarLabel->setPixmap(picture);}}});
+    connect(AvatarStore::instance(), &AvatarStore::changed, roomUserList, [this](const QString& user) {
+        auto* avatars = AvatarStore::instance();
+        for (int index = 0; index < roomUserList->count(); ++index) {
+            auto* item = roomUserList->item(index);
+            const auto member = memberStates.value(item->data(Qt::UserRole).toString());
+            if (user.isEmpty() || member.user == user) item->setIcon(avatars->icon(member.user));
+        }
+        const int diameter = memberStates.size() < 3 ? 84 : 48;
+        for (auto& tile : remoteTiles) {
+            if (tile.stream.isEmpty()) continue;
+            const auto member = memberStates.value(tile.stream);
+            if (!user.isEmpty() && member.user != user) continue;
+            tile.avatarLabel->setPixmap(avatars->icon(member.user,24).pixmap(24,24));
+            tile.portrait->setPixmap(avatars->icon(member.user,diameter).pixmap(diameter,diameter));
+        }
+    });
 }
 
 // 初始化底部菜单（美颜、更多、自控动作）
@@ -3166,31 +2850,6 @@ void MainWindow::setupBottomMenus()//聊天面板入口
 {
     QSettings beautyConfiguration(AppPaths::configFile(), QSettings::IniFormat);
     preferGpuBeauty = beautyConfiguration.value("beauty/backend", "auto").toString().trimmed().toLower() != "cpu";
-    beautyStrengthSlider=findChild<QSlider*>("beautyStrengthSlider");
-    beautyStrengthValueLabel=findChild<QLabel*>("beautyStrengthValueLabel");
-    if(beautyStrengthSlider){
-        beautyStrengthSlider->setRange(0,100);
-        if(localBeautyLevel<=0){
-            localBeautyLevel=60;
-        }
-        beautyStrengthSlider->setValue(qBound(0,localBeautyLevel,100));
-        if(beautyStrengthValueLabel){
-            beautyStrengthValueLabel->setText(QString::number(beautyStrengthSlider->value()));
-        }
-        disconnect(beautyStrengthSlider,nullptr,this,nullptr);
-        connect(beautyStrengthSlider,&QSlider::valueChanged,this,[this](int v){
-            const int vv=qBound(0,v,100);
-            localBeautyLevel=vv;
-            if (beautyDialog) beautyDialog->setMasterStrength(vv);
-            if(beautyStrengthValueLabel){
-                beautyStrengthValueLabel->setText(QString::number(vv));
-            }
-            if(localBeautyStyle>0){
-                applyBeautyToWorker();
-            }
-        });
-    }
-
     auto *beautyBtn = findChild<QToolButton*>("beautyMenuButton");
     if (beautyBtn && !beautyBtn->menu()) {
         auto *beautyMenu = new QMenu(beautyBtn);
@@ -3211,7 +2870,6 @@ void MainWindow::setupBottomMenus()//聊天面板入口
                     if (localBeautyStyle == 0 && strength > 0) setBeautyMode(QStringLiteral("自定义"), strength);
                     else {
                         localBeautyLevel = strength;
-                        if (beautyStrengthSlider) beautyStrengthSlider->setValue(strength);
                         applyBeautyToWorker();
                     }
                 });
@@ -3274,7 +2932,9 @@ void MainWindow::setupBottomMenus()//聊天面板入口
         stopSharedRecorderAction->setObjectName("stopSharedRecorderAction");
         connect(startSharedRecorderAction,&QAction::triggered,this,[this]{
             if (!memberStates.contains(selfStream) || !memberStates.value(selfStream).host || !sharedRecorder) return;
-            QMessageBox prompt(QMessageBox::Question,QStringLiteral("开启共享转写"),QStringLiteral("将接收本场成员的公开音轨并进行本地识别，识别文字及可检测缺口会保存到会议数据库；当前参会成员（包括迟到者）可查阅本场记录。\n不保存原始音频，识别可能有误，尚不生成纪要；停止时未提交的片段可能丢失。\n请先告知参会成员，并确保本机会议语音服务已启动。"),QMessageBox::Yes|QMessageBox::No,this);
+            QMessageBox prompt(QMessageBox::Question,QStringLiteral("开启共享转写"),
+                QStringLiteral("请先告知参会成员。开启后，语音服务将识别本场公开音轨，转写文字和可检测的缺口会保存到会议数据库，获授权的本场成员（含迟到者）可以查阅。\n转写服务不保存原始音频，识别可能有误；停止时未提交的片段可能丢失。"),
+                QMessageBox::Yes|QMessageBox::No,this);
             prompt.button(QMessageBox::Yes)->setText(QStringLiteral("确认开启"));
             prompt.button(QMessageBox::No)->setText(QStringLiteral("取消"));
             prompt.setDefaultButton(QMessageBox::No);
@@ -3284,14 +2944,15 @@ void MainWindow::setupBottomMenus()//聊天面板入口
         moreMenu->addSeparator();
 
         auto *pickShareSourceAction=moreMenu->addAction("选择共享源...");
-        connect(pickShareSourceAction,&QAction::triggered,this,&MainWindow::chooseShareSource);
+        connect(pickShareSourceAction, &QAction::triggered, this, [this] { chooseShareSource(); });
 
         selfShareToggleAction=moreMenu->addAction(localScreenShareOn?"停止屏幕共享":"开始屏幕共享");
         connect(selfShareToggleAction,&QAction::triggered,this,[this](){
             if(meetingStopped||!videoWorker){
-                appendRoomEvent("请先开始会议后再进行屏幕共享");
+                showMeetingNotice("请先开启音视频，再共享屏幕");
                 return;
             }
+            if (!localScreenShareOn && (!chooseShareSource(true) || meetingStopped || !videoWorker || !localVideoOn)) return;
             localScreenShareOn=!localScreenShareOn;
             if (localScreenShareOn) pendingStopShareRequest.clear();
             applyLocalVideoSource();
@@ -3300,7 +2961,7 @@ void MainWindow::setupBottomMenus()//聊天面板入口
             refreshSelfControlActions();
         });
 
-        auto *virtualBgMenu = moreMenu->addMenu(QStringLiteral("虚拟背景"));
+        auto *virtualBgMenu = cameraMenu->addMenu(QStringLiteral("虚拟背景"));
         auto *virtualBgGroup = new QActionGroup(virtualBgMenu);
         virtualBgGroup->setExclusive(true);
 
@@ -3338,12 +2999,12 @@ void MainWindow::setupBottomMenus()//聊天面板入口
             chooseAiVirtualBackgroundImage();
         });
 
-        auto *aiDetectMenu = moreMenu->addMenu(QStringLiteral("A3 目标检测"));
+        auto *aiDetectMenu = cameraMenu->addMenu(QStringLiteral("目标检测（仅本机）"));
         auto *aiDetectGroup = new QActionGroup(aiDetectMenu);
         aiDetectGroup->setExclusive(true);
 
         aiDetectOffAction = aiDetectMenu->addAction(QStringLiteral("关闭"));
-        aiDetectPreviewAction = aiDetectMenu->addAction(QStringLiteral("本地预览调试"));
+        aiDetectPreviewAction = aiDetectMenu->addAction(QStringLiteral("显示检测框"));
         for (QAction *action : {aiDetectOffAction, aiDetectPreviewAction}) {
             action->setCheckable(true);
             action->setActionGroup(aiDetectGroup);
@@ -3355,7 +3016,7 @@ void MainWindow::setupBottomMenus()//聊天面板入口
             setAiDetectionPreviewEnabled(true);
         });
 
-        auto *audioDenoiseMenu = moreMenu->addMenu(QStringLiteral("A4 麦克风降噪"));
+        auto *audioDenoiseMenu = microphoneMenu->addMenu(QStringLiteral("麦克风降噪"));
         auto *audioDenoiseGroup = new QActionGroup(audioDenoiseMenu);
         audioDenoiseGroup->setExclusive(true);
 
@@ -3376,43 +3037,32 @@ void MainWindow::setupBottomMenus()//聊天面板入口
             setAudioDenoiseMode(QStringLiteral("strong"));
         });
 
-        auto *whiteboard = moreMenu->addAction("协作白板");
-        connect(whiteboard,&QAction::triggered,this,[this](){
-            if(roomDock) roomDock->show();
-            if(auto *tabs=findChild<QTabWidget*>("roomTabWidget")){
-                if(auto *wbTab=findChild<QWidget*>("whiteboardTab")){
-                    tabs->setCurrentWidget(wbTab);
-                }
-            }
-        });
-
-        auto *chat = moreMenu->addAction("聊天面板");
-        connect(chat, &QAction::triggered, this, [this]() {
-            if(roomDock) roomDock->show();
-            if (auto *tabs = findChild<QTabWidget*>("roomTabWidget")) {
-                if (auto *chatTab = findChild<QWidget*>("chatTab")) {
-                    tabs->setCurrentWidget(chatTab);
-                } else if (auto *eventTab = findChild<QWidget*>("eventTab")) {
-                    tabs->setCurrentWidget(eventTab);
-                }
-            }
-            if (chatInputEdit) chatInputEdit->setFocus();
-        });
+        moreMenu->addAction("协作白板", this, [this] { openPanel(ui->whiteboardTab); });
+        moreMenu->addAction("聊天面板", this, [this] { openPanel(ui->chatTab); });
+        moreMenu->addAction("参会成员", this, [this] { openPanel(ui->memberTab); });
+        moreMenu->addAction("查看转写", this, [this] { openPanel(transcriptLog->parentWidget()); });
+        moreMenu->addAction("连接详情", this, [this] { openPanel(ui->eventTab); });
         auto *exportLogs = moreMenu->addAction("导出最近日志");
         connect(exportLogs, &QAction::triggered, this, [this]() {
             exportRecentMeetingLogs();
         });
         moreMenu->addSeparator();
-        selfMicToggleAction = moreMenu->addAction("静音我自己");
-        selfCamToggleAction = moreMenu->addAction("关闭我的摄像头");
+        selfMicToggleAction = microphoneMenu->addAction("静音我自己");
+        selfCamToggleAction = cameraMenu->addAction("关闭我的摄像头");
         connect(selfMicToggleAction, &QAction::triggered, this, [this]() {
             localAudioOn = !localAudioOn;
+            refreshRoomUserList();
             sendSignalUpdate();
             appendRoomEvent(localAudioOn ? "你已恢复麦克风" : "你已静音自己");
             refreshSelfControlActions();
         });
         connect(selfCamToggleAction, &QAction::triggered, this, [this]() {
             localVideoOn = !localVideoOn;
+            if (!localVideoOn) {
+                latestRemoteFrames.remove(selfStream);
+                ui->localVideolabel->clear();
+            }
+            refreshRoomUserList();
             sendSignalUpdate();
             appendRoomEvent(localVideoOn ? "你已开启摄像头" : "你已关闭自己的摄像头");
             refreshSelfControlActions();
@@ -3503,18 +3153,18 @@ void MainWindow::refreshSelfControlActions()
                                               && isAiVirtualBackgroundEffectActive();
     if (aiDetectOffAction) {
         aiDetectOffAction->setChecked(!(aiDetectionEnabled && aiDetectionPreviewEnabled));
-        aiDetectOffAction->setToolTip(QStringLiteral("关闭 A3 YOLO 本地预览调试"));
+        aiDetectOffAction->setToolTip(QStringLiteral("关闭本机目标检测"));
     }
     if (aiDetectPreviewAction) {
         aiDetectPreviewAction->setChecked(aiDetectionEnabled && aiDetectionPreviewEnabled);
         if (aiDetectSuspendedByShare) {
-            aiDetectPreviewAction->setText(QStringLiteral("本地预览调试（共享中暂挂起）"));
+            aiDetectPreviewAction->setText(QStringLiteral("显示检测框（共享期间暂停）"));
         } else if (aiDetectSuspendedByVirtualBg) {
-            aiDetectPreviewAction->setText(QStringLiteral("本地预览调试（虚拟背景中暂挂起）"));
+            aiDetectPreviewAction->setText(QStringLiteral("显示检测框（使用虚拟背景时暂停）"));
         } else {
-            aiDetectPreviewAction->setText(QStringLiteral("本地预览调试"));
+            aiDetectPreviewAction->setText(QStringLiteral("显示检测框"));
         }
-        aiDetectPreviewAction->setToolTip(QStringLiteral("在本地摄像头预览上显示 A3 YOLO 调试框，不进入推流"));
+        aiDetectPreviewAction->setToolTip(QStringLiteral("只在本机预览中显示，不发送给其他成员，也不写入录制"));
     }
     if (audioDenoiseOffAction) {
         audioDenoiseOffAction->setChecked(!audioDenoiseEnabled || audioDenoiseMode == QStringLiteral("off"));
@@ -3530,7 +3180,7 @@ void MainWindow::refreshSelfControlActions()
         audioDenoiseStrongAction->setText(QStringLiteral("增强"));
         audioDenoiseStrongAction->setToolTip(QStringLiteral("基于 RNNoise 的更强抑噪，对环境声压制更积极"));
     }
-    updateMeetingHeaderUi();
+    updatePrimaryActionTexts();
     if(whiteboardClearButton){
         whiteboardClearButton->setEnabled(canClearWhiteboard());
     }
@@ -3540,6 +3190,7 @@ void MainWindow::refreshSelfControlActions()
 // 统一处理聊天回车、白板绘制、宫格双击等事件
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (!ui) return QMainWindow::eventFilter(watched, event);
     if (watched == chatInputEdit && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
         if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
@@ -3607,369 +3258,24 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         }
     }
 
-    if (watched && watched->objectName() == "remoteStageFrame" &&
-        (event->type() == QEvent::Resize || event->type() == QEvent::Move ||
-         event->type() == QEvent::Show || event->type() == QEvent::LayoutRequest)) {
-        syncRemoteContainerGeometry();
-    }
-
     if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
-        bool ok = false;
-        const int idx = watched->property("tileIndex").toInt(&ok);
-        if (ok && idx >= 0 && idx < remoteTiles.size()) {
-            auto &tile = remoteTiles[idx];
-            if (tile.cornerBadge && tile.frame) {
-                tile.cornerBadge->adjustSize();
-                tile.cornerBadge->move(tile.frame->width() - tile.cornerBadge->width() - 8, 8);
-                tile.cornerBadge->raise();
-            }
-        }
+        if (watched == remoteContainer) syncRemoteContainerGeometry();
+        if (watched == ui->centralwidget && surfaceReady) updatePrimaryActionTexts();
     }
-
-    const bool isFocusSurface =
-        (ui && watched == ui->remoteVideolabel) ||
-        (watched == remoteContainer) ||
-        (watched && watched->objectName() == "remoteStageFrame");
-    if (isFocusSurface && event->type() == QEvent::MouseButtonDblClick) {
-        if (!focusMode || focusedStream.isEmpty()) return true;
-        if (!focusPreviewFullScreen) {
-            focusPreviewFullScreen = true;
-            if (roomDock) roomDock->hide();
-            if (auto *topBar = findChild<QWidget*>("topBarFrame")) topBar->hide();
-            if (auto *bottomBar = findChild<QWidget*>("bottomControlFrame")) bottomBar->hide();
-            if (auto *localSide = findChild<QWidget*>("localSideFrame")) localSide->hide();
-            if (menuBar()) menuBar()->hide();
-            if (statusBar()) statusBar()->hide();
-            showFullScreen();
-            syncRemoteContainerGeometry();
-            appendRoomEvent("已进入焦点全屏（双击退出）");
-        } else {
-            focusPreviewFullScreen = false;
-            showNormal();
-            if (roomDock) roomDock->show();
-            if (auto *topBar = findChild<QWidget*>("topBarFrame")) topBar->show();
-            if (auto *bottomBar = findChild<QWidget*>("bottomControlFrame")) bottomBar->show();
-            if (auto *localSide = findChild<QWidget*>("localSideFrame")) localSide->show();
-            if (menuBar()) menuBar()->show();
-            if (statusBar()) statusBar()->show();
-            syncRemoteContainerGeometry();
-            appendRoomEvent("已退出焦点全屏");
+    if (event->type() == QEvent::MouseButtonDblClick
+        && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+        if (watched == ui->remoteVideolabel && focusMode) {
+            setFocusFullScreen(!focusPreviewFullScreen);
+            return true;
         }
-        return true;
-    }
-
-    if (event->type() == QEvent::MouseButtonDblClick) {
-        bool ok = false;
-        const int idx = watched->property("tileIndex").toInt(&ok);
-        if (ok && idx >= 0 && idx < remoteTiles.size()) {
-            const QString stream = remoteTiles[idx].stream;
-            if (stream.isEmpty()) return true;
-
-            const MemberState st = memberStates.value(stream);
-            if (!st.pub) {
-                appendRoomEvent("该成员未推流，无法拉取");
-                return true;
-            }
-
-            if (focusMode && focusedStream == stream) {
-                focusMode = false;
-                focusedStream.clear();
-                currentRemoteStream.clear();
-                if (focusPreviewFullScreen) {
-                    focusPreviewFullScreen = false;
-                    showNormal();
-                    if (roomDock) roomDock->show();
-                    if (auto *topBar = findChild<QWidget*>("topBarFrame")) topBar->show();
-                    if (auto *bottomBar = findChild<QWidget*>("bottomControlFrame")) bottomBar->show();
-                    if (auto *localSide = findChild<QWidget*>("localSideFrame")) localSide->show();
-                    if (menuBar()) menuBar()->show();
-                    if (statusBar()) statusBar()->show();
-                    syncRemoteContainerGeometry();
-                }
-                if (remoteStack && remoteGridPage) {
-                    remoteStack->setCurrentWidget(remoteGridPage);
-                }
-                applyFocusAudioRouting();
-                appendRoomEvent("已退出聚焦视图");
-                refreshRemoteTiles();
-                return true;
-            }
-
-            focusedStream = stream;
-            focusMode = true;
-            preferredRemoteStream = stream;
-            if (remoteStack && ui && ui->remoteVideolabel) {
-                remoteStack->setCurrentWidget(ui->remoteVideolabel);
-            }
-            startPullStream(stream);
-            appendRoomEvent(QString("聚焦成员: %1").arg(stream));
-            refreshRemoteTiles();
+        bool valid = false;
+        const int index = watched->property("tileIndex").toInt(&valid);
+        if (valid && index >= 0 && index < remoteTiles.size()) {
+            focusMember(remoteTiles.at(index).stream);
             return true;
         }
     }
     return QMainWindow::eventFilter(watched, event);
-}
-
-// 初始化远端宫格与焦点预览页面
-void MainWindow::setupRemoteGridUi()
-{
-    if (!ui || !ui->centralwidget || !ui->remoteVideolabel) return;
-    if (remoteContainer || remoteStack) return;
-
-    QWidget *hostParent = findChild<QWidget*>("remoteStageFrame");
-    if (!hostParent) hostParent = ui->centralwidget;
-    remoteContainer = new QWidget(hostParent);
-    remoteContainer->setObjectName("remoteContainer");
-    syncRemoteContainerGeometry();
-
-    remoteStack = new QStackedLayout(remoteContainer);
-    remoteStack->setContentsMargins(0, 0, 0, 0);
-    remoteStack->setSpacing(0);
-
-    remoteGridPage = new QWidget(remoteContainer);
-    remoteGridLayout = new QGridLayout(remoteGridPage);
-    remoteGridLayout->setContentsMargins(2, 2, 2, 2);
-    remoteGridLayout->setHorizontalSpacing(6);
-    remoteGridLayout->setVerticalSpacing(6);
-
-    constexpr int kTileCount = 9;   // 3x3 宫格，满足 2~6 人并预留扩展
-    constexpr int kTileColumns = 3;
-    remoteTiles.clear();
-    remoteTiles.reserve(kTileCount);
-
-    for (int i = 0; i < kTileCount; ++i) {
-        RemoteTile tile;
-        tile.frame = new QFrame(remoteGridPage);
-        tile.frame->setFrameShape(QFrame::StyledPanel);
-        tile.frame->setStyleSheet("QFrame{background:#101010;border:1px solid #4a4a4a;border-radius:6px;}");
-        tile.frame->setProperty("tileIndex", i);
-        tile.frame->installEventFilter(this);
-
-        auto *vbox = new QVBoxLayout(tile.frame);
-        vbox->setContentsMargins(6, 6, 6, 6);
-        vbox->setSpacing(4);
-
-        tile.videoLabel = new VideoFrameView(tile.frame);
-        tile.videoLabel->setText("空席位");
-        tile.videoLabel->setAlignment(Qt::AlignCenter);
-        tile.videoLabel->setMinimumSize(120, 80);
-        tile.videoLabel->setStyleSheet("QLabel{background:#1a1a1a;color:#d0d0d0;}");
-        tile.videoLabel->setProperty("tileIndex", i);
-        tile.videoLabel->installEventFilter(this);
-
-        tile.cornerBadge = new QLabel(tile.frame);
-        tile.cornerBadge->setTextFormat(Qt::RichText);
-        tile.cornerBadge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        tile.cornerBadge->setStyleSheet("QLabel{background:transparent;color:#f0f4ff;font-size:11px;}");
-        tile.cornerBadge->hide();
-
-        tile.nameLabel = new QLabel("", tile.frame);
-        tile.nameLabel->setTextFormat(Qt::PlainText);
-        tile.avatarLabel = new QLabel(tile.frame);tile.avatarLabel->setFixedSize(24,24);tile.avatarLabel->setStyleSheet("QLabel{border:none;background:transparent;}");
-        tile.nameLabel->setStyleSheet("QLabel{color:#f0f0f0;font-weight:600;border:none;background:transparent;}");
-        tile.stateLabel = new QLabel("", tile.frame);
-        tile.stateLabel->setStyleSheet("QLabel{color:#a0a0a0;border:none;background:transparent;}");
-
-        vbox->addWidget(tile.videoLabel, 1);
-        auto* identityRow=new QHBoxLayout;identityRow->setSpacing(8);identityRow->addWidget(tile.avatarLabel);identityRow->addWidget(tile.nameLabel,1);vbox->addLayout(identityRow);
-        vbox->addWidget(tile.stateLabel);
-        remoteGridLayout->addWidget(tile.frame, i / kTileColumns, i % kTileColumns);
-
-        remoteTiles.push_back(tile);
-    }
-
-    if (QWidget *oldParent = ui->remoteVideolabel->parentWidget()) {
-        if (QLayout *oldLayout = oldParent->layout()) {
-            oldLayout->removeWidget(ui->remoteVideolabel);
-        }
-    }
-    ui->remoteVideolabel->setParent(remoteContainer);
-    ui->remoteVideolabel->setMinimumSize(0, 0);
-    ui->remoteVideolabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-    ui->remoteVideolabel->setScaledContents(false);
-    ui->remoteVideolabel->setAlignment(Qt::AlignCenter);
-    ui->remoteVideolabel->setStyleSheet("QLabel{background:black;color:#d0d0d0;}");
-    ui->remoteVideolabel->installEventFilter(this);
-
-    remoteStack->addWidget(remoteGridPage);
-    remoteStack->addWidget(ui->remoteVideolabel);
-    remoteStack->setCurrentWidget(remoteGridPage);
-
-    focusStatusLabel = new QLabel(remoteContainer);
-    focusStatusLabel->setObjectName("focusStatusLabel");
-    focusStatusLabel->setStyleSheet("QLabel{background:rgba(0,0,0,160);color:#f0f0f0;padding:4px 8px;border-radius:4px;font-weight:600;}");
-    focusStatusLabel->move(10, 10);
-    focusStatusLabel->hide();
-    focusStatusLabel->raise();
-
-    remoteContainer->installEventFilter(this);
-    hostParent->installEventFilter(this);
-    remoteContainer->show();
-}
-
-// 同步远端展示容器在主界面的几何
-void MainWindow::syncRemoteContainerGeometry()
-{
-    if (!remoteContainer || !ui) return;
-
-    QWidget *targetParent = nullptr;
-    QRect targetRect;
-    if (focusPreviewFullScreen && ui->centralwidget) {
-        targetParent = ui->centralwidget;
-        targetRect = ui->centralwidget->rect();
-    } else {
-        QWidget *stage = findChild<QWidget*>("remoteStageFrame");
-        if (!stage) {
-            stage = ui->centralwidget;
-        }
-        targetParent = stage;
-        targetRect = stage->rect().adjusted(8, 8, -8, -8);
-    }
-
-    if (!targetParent) return;
-    if (remoteContainer->parentWidget() != targetParent) {
-        remoteContainer->setParent(targetParent);
-    }
-    remoteContainer->setGeometry(targetRect);
-    remoteContainer->show();
-    remoteContainer->raise();
-}
-
-// 根据成员状态刷新远端宫格卡片内容
-void MainWindow::refreshRemoteTiles()
-{
-    if (remoteTiles.isEmpty()) return;
-
-    QStringList streams = memberStates.keys();
-    std::sort(streams.begin(), streams.end(), [this](const QString &a, const QString &b) {
-        const MemberState sa = memberStates.value(a);
-        const MemberState sb = memberStates.value(b);
-        const int ra = sa.host ? 2 : (sa.cohost ? 1 : 0);
-        const int rb = sb.host ? 2 : (sb.cohost ? 1 : 0);
-        if (ra != rb) return ra > rb;
-        return a < b;
-    });
-
-    int displayCount = qMin(streams.size(), remoteTiles.size());
-    int columns = 3;
-    if (displayCount <= 1) columns = 1;
-    else if (displayCount <= 4) columns = 2;
-    const int rows = qMax(1, (displayCount + columns - 1) / columns);
-
-    if (remoteGridLayout) {
-        while (QLayoutItem *item = remoteGridLayout->takeAt(0)) {
-            (void)item;
-        }
-        for (int i = 0; i < remoteTiles.size(); ++i) {
-            auto &tile = remoteTiles[i];
-            if (!tile.frame) continue;
-
-            if (i < displayCount) {
-                const int row = i / columns;
-                const int col = i % columns;
-                remoteGridLayout->addWidget(tile.frame, row, col);
-                tile.frame->show();
-            } else {
-                tile.frame->hide();
-            }
-        }
-        for (int c = 0; c < 3; ++c) {
-            remoteGridLayout->setColumnStretch(c, c < columns ? 1 : 0);
-        }
-        for (int r = 0; r < 3; ++r) {
-            remoteGridLayout->setRowStretch(r, r < rows ? 1 : 0);
-        }
-    }
-
-    streamToTile.clear();
-    for (int i = 0; i < remoteTiles.size(); ++i) {
-        auto &tile = remoteTiles[i];
-        const QString oldStream = tile.stream;
-        tile.stream.clear();
-
-        if (i >= streams.size()) {
-            tile.hasFrame = false;
-            tile.videoLabel->clear();
-            tile.videoLabel->setText("空席位");
-            tile.nameLabel->clear();
-            tile.avatarLabel->clear();
-            tile.stateLabel->clear();
-            if (tile.cornerBadge) tile.cornerBadge->hide();
-            tile.frame->setStyleSheet("QFrame{background:#101010;border:1px solid #4a4a4a;border-radius:6px;}");
-            continue;
-        }
-
-        const QString stream = streams[i];
-        const MemberState st = memberStates.value(stream);
-        tile.stream = stream;
-        streamToTile.insert(stream, i);
-
-        QString name = st.user.isEmpty()?stream:st.user;
-        if (st.host) name += " [主持人]";
-        else if (st.cohost) name += " [联席主持人]";
-        tile.nameLabel->setText(name);
-        auto portrait=QPixmap::fromImage(AvatarStore::instance()->image(st.user,48));portrait.setDevicePixelRatio(2);tile.avatarLabel->setPixmap(portrait);
-
-        QStringList flags;
-        if (!st.pub) flags << "未推流";
-        tile.stateLabel->setText(flags.isEmpty() ? "双击聚焦" : flags.join(" | "));
-
-        if(st.share) flags<<"共享中";
-
-        auto chip = [](const QString &txt, const QString &bg) {
-            return QString("<span style=\"background:%1;color:#ffffff;padding:1px 5px;border-radius:7px;\">%2</span>")
-                .arg(bg, txt);
-        };
-        if (tile.cornerBadge) {
-            QStringList chips;
-            if (st.host) chips << chip("主", "#f59f00");
-            else if (st.cohost) chips << chip("管", "#1971c2");
-            chips << chip("麦", st.audio ? "#2f9e44" : "#c92a2a");
-            chips << chip("摄", st.video ? "#2f9e44" : "#c92a2a");
-            if (!st.pub) chips << chip("停", "#6c757d");
-            if(st.share) chips<<chip("享","#2b8a3e");
-            tile.cornerBadge->setText(chips.join(" "));
-            tile.cornerBadge->adjustSize();
-            tile.cornerBadge->move(tile.frame->width() - tile.cornerBadge->width() - 8, 8);
-            tile.cornerBadge->show();
-            tile.cornerBadge->raise();
-        }
-
-        if (oldStream != stream) {
-            tile.hasFrame = false;
-            tile.videoLabel->clear();
-        }
-        if (rtcEnabled && stream != selfStream && (!st.pub || !st.video)) {
-            tile.hasFrame = false;
-            latestRemoteFrames.remove(stream);
-            tile.videoLabel->clear();
-            const QString placeholder = st.pub ? QStringLiteral("摄像头已关闭") : QStringLiteral("未发布音视频");
-            tile.videoLabel->setText(placeholder);
-            if (focusMode && focusedStream == stream && ui && ui->remoteVideolabel) {
-                ui->remoteVideolabel->clear();
-                ui->remoteVideolabel->setText(placeholder);
-            }
-        } else if (!tile.hasFrame) {
-            tile.videoLabel->setText(st.pub ? "双击聚焦并拉流" : "未推流");
-        }
-
-        const bool focused = focusMode && focusedStream == stream;
-        if (focused) {
-            tile.frame->setStyleSheet("QFrame{background:#101010;border:2px solid #2e86de;border-radius:6px;}");
-        } else {
-            tile.frame->setStyleSheet("QFrame{background:#101010;border:1px solid #4a4a4a;border-radius:6px;}");
-        }
-    }
-
-    updateFocusStatusBadge();
-
-    if (remoteStack) {
-        if (focusMode && ui && ui->remoteVideolabel) {
-            remoteStack->setCurrentWidget(ui->remoteVideolabel);
-        } else if (remoteGridPage) {
-            remoteStack->setCurrentWidget(remoteGridPage);
-        }
-    }
 }
 
 // 将指定流的帧渲染到对应宫格卡片
@@ -3982,7 +3288,11 @@ void MainWindow::applyTileFrame(const QString &stream, const QImage &img)
     auto &tile = remoteTiles[idx];
     if (!tile.videoLabel) return;
 
-    tile.videoLabel->setFrame(img);
+    if (stream == selfStream && !localVideoOn) return;
+    if (!tile.hasFrame) tile.surface->setCurrentWidget(tile.videoLabel);
+    if (stream == selfStream && aiDetectionPreviewEnabled)
+        tile.videoLabel->setFrame(img, aiDetectionPreviewOverlays());
+    else tile.videoLabel->setFrame(img);
     tile.hasFrame = true;
 }
 
@@ -4000,37 +3310,8 @@ void MainWindow::clearAllTileFrames()
                 tile.videoLabel->setText(st.pub ? "双击聚焦并拉流" : "未推流");
             }
         }
-        if (tile.cornerBadge) {
-            if (tile.stream.isEmpty()) tile.cornerBadge->hide();
-            else tile.cornerBadge->show();
-        }
     }
     updateFocusStatusBadge();
-}
-
-// 更新焦点状态浮层文本与显示状态
-void MainWindow::updateFocusStatusBadge()
-{
-    if (!focusStatusLabel) return;
-
-    if (!focusMode || focusedStream.isEmpty()) {
-        focusStatusLabel->hide();
-        return;
-    }
-
-    const MemberState st = memberStates.value(focusedStream);
-    QStringList flags;
-    flags << QString("焦点: %1").arg(focusedStream);
-    flags << (st.audio ? "麦克风开" : "麦克风关");
-    flags << (st.video ? "摄像头开" : "摄像头关");
-    if (!st.pub) flags << "未推流";
-    if(st.share) flags<<"共享中";
-
-    focusStatusLabel->setText(flags.join("  |  "));
-    focusStatusLabel->adjustSize();
-    focusStatusLabel->move(10, 10);
-    focusStatusLabel->show();
-    focusStatusLabel->raise();
 }
 
 // 确保房间号/用户号/流 ID 已生成
@@ -4068,11 +3349,9 @@ void MainWindow::appendRoomEvent(const QString &text)
     if (roomEventLog) {
         roomEventLog->appendPlainText(msg);
     }
-    if (chatMessageLog) {
-        const QString chatLine = QString("[%1] 系统: %2")
-                                     .arg(QDateTime::currentDateTime().toString("hh:mm:ss"), text);
-        chatMessageLog->append(QStringLiteral("<p style='color:#9eafc8'>%1</p>").arg(chatLine.toHtmlEscaped()));
-    }
+    if (text.contains("失败") || text.contains("中断") || text.contains("无法") ||
+        text.contains("超时") || text.contains("已将你") || text.contains("已停止共享") || text.startsWith("RTC:"))
+        showMeetingNotice(text);
     qInfo() << msg;
 }
 
@@ -4089,17 +3368,7 @@ void MainWindow::refreshRoomUserList()
             focusMode = false;
             focusedStream.clear();
             currentRemoteStream.clear();
-            if (focusPreviewFullScreen) {
-                focusPreviewFullScreen = false;
-                showNormal();
-                if (roomDock) roomDock->show();
-                if (auto *topBar = findChild<QWidget*>("topBarFrame")) topBar->show();
-                if (auto *bottomBar = findChild<QWidget*>("bottomControlFrame")) bottomBar->show();
-                if (auto *localSide = findChild<QWidget*>("localSideFrame")) localSide->show();
-                if (menuBar()) menuBar()->show();
-                if (statusBar()) statusBar()->show();
-                syncRemoteContainerGeometry();
-            }
+            setFocusFullScreen(false);
             if (ui && ui->remoteVideolabel) {
                 ui->remoteVideolabel->clear();
             }
@@ -4129,19 +3398,41 @@ void MainWindow::refreshRoomUserList()
     roomUserList->clear();
     roomUserList->setIconSize(QSize(32,32));
     for (const QString &stream : streams) {
-        const MemberState st = memberStates.value(stream);
-        QString text = st.user.isEmpty()?stream:st.user;
-        if (st.host) text += "  ·  主持人";
-        else if (st.cohost) text += "  ·  联席主持人";
-        else text += "  ·  成员";
-        if (!st.pub) text += "  ·  未推流";
-        if (!st.audio) text += QStringLiteral(" · 已静音");
-        if (!st.video) text += QStringLiteral(" · 摄像头关闭");
-        if(st.share) text+="  .  共享中";
-
+        auto st = memberStates.value(stream);
+        if (stream == selfStream) {
+            st.audio = localAudioOn;
+            st.video = localVideoOn;
+        }
+        const QString identity = st.user.isEmpty() ? stream : st.user;
+        const QString role = st.host ? "主持人" : st.cohost ? "联席主持人" : "成员";
+        QString status = st.pub ? (st.audio ? "麦克风开" : "静音") : "仅观看";
+        if (st.pub && !st.video) status += " · 视频关";
+        if (st.share) status += " · 共享中";
+        const QString text = identity + (stream == selfStream ? "（我）" : "") + "\n" + role + " · " + status;
         auto *item = new QListWidgetItem(text, roomUserList);
         item->setData(Qt::UserRole, stream);
-        item->setIcon(AvatarStore::instance()->icon(st.user));item->setSizeHint(QSize(0,44));
+        item->setIcon(AvatarStore::instance()->icon(st.user));
+        item->setSizeHint(QSize(0, qMax(56, roomUserList->fontMetrics().height()*2+14)));
+        auto* row = new QWidget(roomUserList);
+        auto* actions = new QHBoxLayout(row);
+        actions->setContentsMargins(0, 0, 4, 0);
+        actions->addStretch();
+        auto* options = new QPushButton("•••", row);
+        options->setAccessibleName(QStringLiteral("成员操作：") + st.user);
+        options->setToolTip(options->accessibleName());
+        options->setFixedSize(36, 36);
+        options->setProperty("role", "icon");
+        actions->addWidget(options);
+        roomUserList->setItemWidget(item, row);
+        connect(options, &QPushButton::clicked, this, [this, stream] {
+            for (int index=0; index<roomUserList->count(); ++index) {
+                auto* target = roomUserList->item(index);
+                if (target->data(Qt::UserRole).toString() != stream) continue;
+                const auto rect = roomUserList->visualItemRect(target);
+                onRoomListContextMenu(QPoint(rect.right()-18, rect.center().y()));
+                break;
+            }
+        });
         const QString roleText = st.host ? "主持人" : (st.cohost ? "联席主持人" : "成员");
         item->setToolTip(QString("角色: %1\n推流: %2\n麦克风: %3\n摄像头: %4\n共享: %5")
                              .arg(roleText)
@@ -4150,11 +3441,6 @@ void MainWindow::refreshRoomUserList()
                              .arg(st.video ? "开启" : "关闭")
                              .arg(st.share?"是":"否"));
 
-        if (st.host || st.cohost) {
-            QFont f = item->font();
-            f.setBold(true);
-            item->setFont(f);
-        }
         if (!selectedStream.isEmpty() && stream == selectedStream) {
             roomUserList->setCurrentItem(item);
         }
@@ -4271,42 +3557,39 @@ void MainWindow::sendSignalChat(const QString &content)
 }
 
 // 弹出共享源选择并应用到当前会话
-void MainWindow::chooseShareSource()
+bool MainWindow::chooseShareSource(bool starting)
 {
-    const auto candidates=buildShareSourceCandidates();
-    if(candidates.isEmpty()){
-        appendRoomEvent("未发现可共享源");
-        return;
+    const auto candidates = buildShareSourceCandidates();
+    if (candidates.isEmpty()) {
+        showMeetingNotice("没有可共享的屏幕或窗口");
+        return false;
     }
-
+    QInputDialog dialog(this);
+    dialog.setWindowTitle("选择共享源");
+    dialog.setLabelText(starting ? "以下屏幕或窗口将对所有参会成员可见：" : "选择要共享的屏幕或窗口：");
     QStringList labels;
-    int currentIndex=0;
-    for(int i=0;i<candidates.size();++i){
-        labels<<candidates[i].label;
-        const bool match=candidates[i].isWindow
-                            ?(shareWindowId!=0&&candidates[i].windowId==shareWindowId)
-                            :(shareWindowId==0&&candidates[i].screenIndex==shareScreenIndex);
-        if(match) currentIndex=i;
+    int current = 0;
+    for (const auto& source : candidates) {
+        if (source.isWindow ? shareWindowId == source.windowId
+                            : !shareWindowId && shareScreenIndex == source.screenIndex) current = labels.size();
+        labels << QString("%1. %2").arg(labels.size()+1).arg(source.label);
     }
-
-    bool ok=false;
-    const QString picked=QInputDialog::getItem(this,"选择共享源","请选择共享对象:",labels,currentIndex,false,&ok);
-    if(!ok||picked.isEmpty()) return;
-
-    const int idx=labels.indexOf(picked);
-    if(idx<0) return;
-
-    const auto &sel=candidates[idx];
-    shareWindowId=sel.windowId;
-    shareScreenIndex=sel.screenIndex;
-    shareSourceName=sel.label;
-
-    appendRoomEvent(QString("共享源已切换：%1").arg(shareSourceName));
-
-    if(localScreenShareOn){
-        applyLocalVideoSource();//共享中切源即时生效
-    }
+    dialog.setComboBoxItems(labels);
+    dialog.setComboBoxEditable(false);
+    dialog.setTextValue(labels.at(current));
+    dialog.setOkButtonText(starting ? "开始共享" : "确定");
+    dialog.setCancelButtonText("取消");
+    const auto session = meetingChat->session();
+    if (dialog.exec() != QDialog::Accepted || meetingChat->session() != session || meetingStopped) return false;
+    const int index = labels.indexOf(dialog.textValue());
+    if (index < 0) return false;
+    const auto& selected = candidates.at(index);
+    shareWindowId = selected.windowId;
+    shareScreenIndex = selected.screenIndex;
+    shareSourceName = selected.label;
+    if (localScreenShareOn) applyLocalVideoSource();
     refreshSelfControlActions();
+    return true;
 }
 
 // 构建可共享的屏幕/窗口候选列表
@@ -4502,6 +3785,7 @@ void MainWindow::onSignalDisconnected()
     stopCurrentPull(true);
     focusedStream.clear();
     focusMode = false;
+    setFocusFullScreen(false);
     clearAllTileFrames();
     if (remoteStack && remoteGridPage) {
         remoteStack->setCurrentWidget(remoteGridPage);
@@ -4776,8 +4060,6 @@ void MainWindow::onSignalTextMessage(const QString &msg)
             aiAssistantDialog->setMeetingContext(memberStates.contains(selfStream),obj.value("session_id").toString(),memberStates.value(selfStream).host || memberStates.value(selfStream).cohost);
         }
         if (sharedRecorder) sharedRecorder->setContext(memberStates.contains(selfStream),room,obj.value("session_id").toString(),signalUrl);
-        refreshRoomUserList();
-
         if (memberStates.contains(selfStream)) {
             const MemberState selfState = memberStates.value(selfStream);
             const bool oldAudio = localAudioOn;
@@ -4811,11 +4093,9 @@ void MainWindow::onSignalTextMessage(const QString &msg)
             } else if (oldSelfCoHost && !selfState.cohost && !selfState.host) {
                 appendRoomEvent("你的联席主持人身份已取消");
             }
-            if (oldAudio != localAudioOn || oldVideo != localVideoOn||oldShare!=localScreenShareOn) {
-                refreshSelfControlActions();
-            }
         }
 
+        refreshRoomUserList();
         if (rtcEnabled && memberStates.contains(selfStream)) {
             syncRtcMedia();
             requestRtcToken();
@@ -4833,18 +4113,22 @@ void MainWindow::onSignalTextMessage(const QString &msg)
 
         if (action == "mute_audio") {
             localAudioOn = false;
+            refreshRoomUserList();
             appendRoomEvent("主持人已将你静音");
             refreshSelfControlActions();
             return;
         }
         if (action == "mute_video") {
             localVideoOn = false;
+            ui->localVideolabel->clear();
+            refreshRoomUserList();
             appendRoomEvent("主持人已关闭你的摄像头");
             refreshSelfControlActions();
             return;
         }
         if (action == "unmute_audio" || action == "restore_audio" || action == "audio_on") {
             localAudioOn = true;
+            refreshRoomUserList();
             appendRoomEvent("主持人已恢复你的麦克风");
             refreshSelfControlActions();
             sendSignalUpdate();
@@ -4852,6 +4136,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
         }
         if (action == "unmute_video" || action == "restore_video" || action == "video_on") {
             localVideoOn = true;
+            refreshRoomUserList();
             appendRoomEvent("主持人已开启你的摄像头");
             refreshSelfControlActions();
             sendSignalUpdate();
@@ -4891,21 +4176,7 @@ void MainWindow::onSignalTextMessage(const QString &msg)
 void MainWindow::onRoomUserDoubleClicked(QListWidgetItem *item)
 {
     if (!item) return;
-    const QString stream = item->data(Qt::UserRole).toString();
-    if (stream.isEmpty()) return;
-    const MemberState st = memberStates.value(stream);
-    if (!st.pub) {
-        appendRoomEvent("该成员未推流，无法拉取");
-        return;
-    }
-    focusMode = true;
-    focusedStream = stream;
-    if (remoteStack && ui && ui->remoteVideolabel) {
-        remoteStack->setCurrentWidget(ui->remoteVideolabel);
-    }
-    preferredRemoteStream = stream;
-    startPullStream(stream);
-    refreshRemoteTiles();
+    focusMember(item->data(Qt::UserRole).toString());
 }
 
 // 成员右键菜单：主持控制与全体管理
@@ -4925,9 +4196,8 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
     QAction *picked = nullptr;
 
     if (targetStream == selfStream) {
-        QAction *selfAudioToggle = menu.addAction(localAudioOn ? "静音我自己" : "恢复我自己的麦克风");
-        QAction *selfVideoToggle = menu.addAction(localVideoOn ? "关闭我自己的摄像头" : "开启我自己的摄像头");
-
+        menu.addAction(selfMicToggleAction);
+        menu.addAction(selfCamToggleAction);
         QAction *allMuteAudio = nullptr;
         QAction *allUnmuteAudio = nullptr;
         QAction *allMuteVideo = nullptr;
@@ -4941,26 +4211,11 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
             menu.addSeparator();
             allMuteVideo = menu.addAction("全体关闭摄像头（不含自己）");
             allUnmuteVideo = menu.addAction("全体开启摄像头（不含自己）");
-            allStopShare=menu.addAction("全体停止共享(不含自己");
+            allStopShare=menu.addAction("全体停止共享（不含自己）");
         }
 
         picked = menu.exec(roomUserList->viewport()->mapToGlobal(pos));
         if (!picked) return;
-
-        if (picked == selfAudioToggle) {
-            localAudioOn = !localAudioOn;
-            sendSignalUpdate();
-            appendRoomEvent(localAudioOn ? "你已恢复麦克风" : "你已静音自己");
-            refreshSelfControlActions();
-            return;
-        }
-        if (picked == selfVideoToggle) {
-            localVideoOn = !localVideoOn;
-            sendSignalUpdate();
-            appendRoomEvent(localVideoOn ? "你已开启摄像头" : "你已关闭自己的摄像头");
-            refreshSelfControlActions();
-            return;
-        }
 
         if (!selfIsHost) return;
 
@@ -4989,17 +4244,15 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
         return;
     }
 
-    if (!(selfIsHost || selfIsCoHost)) {
-        appendRoomEvent("仅主持人/联席主持人可管理其他成员");
-        return;
-    }
-
     const MemberState targetState = memberStates.value(targetStream);
-    if (!selfIsHost && targetState.host) {
-        appendRoomEvent("联席主持人不可管理主持人");
+    if (targetState.pub) {
+        menu.addAction("聚焦画面", this, [this, targetStream] { focusMember(targetStream); });
+    }
+    if (!(selfIsHost || selfIsCoHost) || (!selfIsHost && targetState.host)) {
+        if (!menu.isEmpty()) menu.exec(roomUserList->viewport()->mapToGlobal(pos));
+        else showMeetingNotice("该成员仅观看，暂无可用操作");
         return;
     }
-
     QAction *muteAudio = menu.addAction("静音该成员");
     QAction *unmuteAudio = menu.addAction("恢复该成员麦克风");
     menu.addSeparator();
@@ -5044,6 +4297,8 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
         sendSignalCmd(targetStream, "unmute_video");
         appendRoomEvent(QString("已对 %1 发送开启摄像头").arg(targetStream));
     } else if (picked == kick) {
+        if (QMessageBox::question(this, "移出成员", QString("确认将 %1 移出本场会议？").arg(targetState.user),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
         sendSignalCmd(targetStream, "kick");
         appendRoomEvent(QString("已踢出 %1").arg(targetStream));
     } else if (picked == setCoHost) {
@@ -5055,7 +4310,7 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
     } else if (picked == transferHost) {
         const auto ret = QMessageBox::question(
             this, "转移主持人",
-            QString("确认将主持人转移给 %1 ？").arg(targetStream)
+            QString("确认将主持权转移给 %1？").arg(targetState.user), QMessageBox::Yes | QMessageBox::No, QMessageBox::No
         );
         if (ret == QMessageBox::Yes) {
             sendSignalCmd(targetStream, "set_host");
@@ -5069,32 +4324,21 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
 
 void MainWindow::onAskAiClicked()
 {
-    QString prompt;
-    if (chatInputEdit) {
-        prompt = extractAiPrompt(chatInputEdit->toPlainText());
-        if (!prompt.isEmpty()) {
-            chatInputEdit->clear();
-        }
-    }
-    showAiAssistantDialog(prompt, false);
+    if (aiAssistantEnabled) showAiAssistantDialog({}, false);
 }
 
 // 发送聊天输入框内容
 void MainWindow::onSendChatClicked()
 {
     if(!chatInputEdit) return;
-    if (pendingChatMessages.size() >= 32) {
-        appendRoomEvent(QStringLiteral("待确认消息较多，请稍候再发送"));
-        return;
-    }
 
     QString content=chatInputEdit->toPlainText().trimmed();
     if(content.isEmpty()) return;
 
     if (content.startsWith("@AI", Qt::CaseInsensitive)) {
         const QString prompt = extractAiPrompt(content);
-        if (prompt.isEmpty()) {
-            appendRoomEvent("AI 提问不能为空");
+        if (!aiAssistantEnabled || prompt.isEmpty()) {
+            showMeetingNotice(aiAssistantEnabled ? "请在 @AI 后输入问题" : "会议助手未启用，问题未发送");
             return;
         }
         chatInputEdit->clear();
@@ -5102,6 +4346,10 @@ void MainWindow::onSendChatClicked()
         return;
     }
 
+    if (pendingChatMessages.size() >= 32) {
+        showMeetingNotice("待确认消息较多，请稍候再发送");
+        return;
+    }
     if(!signalConnected||!signalSocket||signalSocket->state()!=QAbstractSocket::ConnectedState){
         appendRoomEvent("信令未连接,无法发送聊天消息");
         return;
@@ -5109,9 +4357,9 @@ void MainWindow::onSendChatClicked()
 
     if(!ensureRoomIdentity(false)) return;
 
-    //先做硬限制,避免超长消息刷屏
     if(content.size()>500){
-        content=content.left(500);
+        showMeetingNotice("单条聊天消息最多 500 个字符，请分段发送");
+        return;
     }
 
     sendSignalChat(content);

@@ -2,841 +2,308 @@
 <ui version="4.0">
  <class>MainWindow</class>
  <widget class="QMainWindow" name="MainWindow">
-  <property name="geometry">
-   <rect>
-    <x>0</x>
-    <y>0</y>
-    <width>1366</width>
-    <height>820</height>
-   </rect>
-  </property>
-  <property name="windowTitle">
-   <string>MainWindow</string>
-  </property>
+  <property name="geometry"><rect><x>0</x><y>0</y><width>1200</width><height>720</height></rect></property>
+  <property name="windowTitle"><string>SmartMeet视频会议系统</string></property>
   <widget class="QWidget" name="centralwidget">
    <layout class="QVBoxLayout" name="mainVerticalLayout">
-    <property name="spacing">
-     <number>6</number>
-    </property>
-    <property name="leftMargin">
-     <number>8</number>
-    </property>
-    <property name="topMargin">
-     <number>8</number>
-    </property>
-    <property name="rightMargin">
-     <number>8</number>
-    </property>
-    <property name="bottomMargin">
-     <number>8</number>
-    </property>
+    <property name="spacing"><number>0</number></property>
+    <property name="leftMargin"><number>0</number></property>
+    <property name="topMargin"><number>0</number></property>
+    <property name="rightMargin"><number>0</number></property>
+    <property name="bottomMargin"><number>0</number></property>
     <item>
      <widget class="QFrame" name="topBarFrame">
-      <property name="styleSheet">
-       <string notr="true">QFrame#topBarFrame{background:#1f2430;border:1px solid #2f3645;border-radius:8px;}
-QLabel#meetingTitleLabel{color:#f5f7fb;font-size:16px;font-weight:700;}
-QLabel#meetingCodeLabel,QLabel#signalBadgeLabel,QLabel#shareBadgeLabel,QLabel#meetingStatsLabel{color:#d5deed;background:#2a3140;padding:4px 8px;border-radius:6px;}
-QLabel#meetingStatsLabel{color:#c7d5ef;background:#253247;}
-QToolButton#roomPanelToggleButton{background:#2a3140;color:#e7eefb;border:1px solid #41506a;border-radius:6px;padding:4px 10px;font-weight:600;}
-QToolButton#roomPanelToggleButton:hover{background:#34415a;}
-QToolButton#roomPanelToggleButton:checked{background:#3a4b68;border-color:#5f79a3;}</string>
-      </property>
-      <property name="frameShape">
-       <enum>QFrame::Shape::StyledPanel</enum>
-      </property>
       <layout class="QHBoxLayout" name="topBarLayout">
-       <property name="leftMargin">
-        <number>12</number>
-       </property>
-       <property name="topMargin">
-        <number>8</number>
-       </property>
-       <property name="rightMargin">
-        <number>12</number>
-       </property>
-       <property name="bottomMargin">
-        <number>8</number>
-       </property>
+       <property name="spacing"><number>6</number></property>
+       <property name="leftMargin"><number>12</number></property>
+       <property name="topMargin"><number>6</number></property>
+       <property name="rightMargin"><number>12</number></property>
+       <property name="bottomMargin"><number>6</number></property>
        <item>
-        <widget class="QLabel" name="meetingTitleLabel">
-         <property name="text">
-          <string>SmartMeet 在线会议</string>
-         </property>
+        <widget class="QToolButton" name="backHomeButton">
+         <property name="text"><string>首页</string></property>
         </widget>
        </item>
        <item>
         <widget class="QLabel" name="meetingCodeLabel">
-         <property name="text">
-          <string>房间: --</string>
-         </property>
+         <property name="text"><string>会议码</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="meetingCopyButton">
+         <property name="text"><string>复制邀请</string></property>
         </widget>
        </item>
        <item>
         <widget class="QLabel" name="signalBadgeLabel">
-         <property name="text">
-          <string>信令状态</string>
-         </property>
+         <property name="text"><string>仅观看</string></property>
         </widget>
        </item>
        <item>
         <widget class="QLabel" name="shareBadgeLabel">
-         <property name="text">
-          <string>共享: 关</string>
-         </property>
+         <property name="text"><string>共享中</string></property>
         </widget>
        </item>
        <item>
-        <widget class="QLabel" name="meetingStatsLabel">
-         <property name="sizePolicy">
-          <sizepolicy hsizetype="Ignored" vsizetype="Preferred">
-           <horstretch>0</horstretch>
-           <verstretch>0</verstretch>
-          </sizepolicy>
-         </property>
-         <property name="minimumSize">
-          <size>
-           <width>60</width>
-           <height>0</height>
-          </size>
-         </property>
-         <property name="text">
-          <string>未推流 | 档位:-- | -- | -- | 重连:信令0 拉流0</string>
-         </property>
+        <widget class="QLabel" name="recordBadgeLabel">
+         <property name="text"><string>录制中</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="transcriptBadgeLabel">
+         <property name="text"><string>转写中</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="headerStretch"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+       </item>
+       <item>
+        <widget class="QPushButton" name="askAiButton">
+         <property name="text"><string>会议助手</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="meetingArchiveButton">
+         <property name="text"><string>记录</string></property>
         </widget>
        </item>
        <item>
         <widget class="QToolButton" name="roomPanelToggleButton">
-         <property name="text">
-          <string>成员面板</string>
-         </property>
-         <property name="checkable">
-          <bool>true</bool>
-         </property>
-         <property name="checked">
-          <bool>true</bool>
-         </property>
+         <property name="text"><string>侧栏</string></property><property name="checkable"><bool>true</bool></property>
         </widget>
-       </item>
-       <item>
-        <spacer name="topSpacer">
-         <property name="orientation">
-          <enum>Qt::Orientation::Horizontal</enum>
-         </property>
-         <property name="sizeHint" stdset="0">
-          <size>
-           <width>40</width>
-           <height>20</height>
-          </size>
-         </property>
-        </spacer>
        </item>
       </layout>
      </widget>
     </item>
     <item>
-     <layout class="QHBoxLayout" name="contentLayout">
-      <property name="spacing">
-       <number>8</number>
-      </property>
-      <item>
-       <widget class="QFrame" name="remoteStageFrame">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-          <horstretch>6</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="styleSheet">
-         <string notr="true">QFrame#remoteStageFrame{background:#0f141d;border:1px solid #293243;border-radius:10px;}</string>
-        </property>
-        <property name="frameShape">
-         <enum>QFrame::Shape::StyledPanel</enum>
-        </property>
-        <layout class="QVBoxLayout" name="remoteStageLayout">
-         <property name="leftMargin">
-          <number>8</number>
-         </property>
-         <property name="topMargin">
-          <number>8</number>
-         </property>
-         <property name="rightMargin">
-          <number>8</number>
-         </property>
-         <property name="bottomMargin">
-          <number>8</number>
-         </property>
-         <item>
-          <widget class="VideoFrameView" name="remoteVideolabel">
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>0</height>
-            </size>
-           </property>
-           <property name="styleSheet">
-            <string notr="true">QLabel{background:#05070b;color:#9aa7bd;border-radius:8px;}</string>
-           </property>
-           <property name="text">
-            <string>远端会场画面</string>
-           </property>
-           <property name="alignment">
-            <set>Qt::AlignmentFlag::AlignCenter</set>
-           </property>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </item>
-      <item>
-       <widget class="QFrame" name="localSideFrame">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
-          <horstretch>1</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="minimumSize">
-         <size>
-          <width>172</width>
-          <height>0</height>
-         </size>
-        </property>
-        <property name="styleSheet">
-         <string notr="true">QFrame#localSideFrame{background:#171c27;border:1px solid #2b3343;border-radius:10px;}
-QLabel{color:#d7dff0;}
-QFrame#localHintFrame{background:#1d2432;border:1px solid #2f394b;border-radius:8px;}
-QLabel#localHintTitle{font-weight:700;color:#eef4ff;}
-QLabel#localHintBody{color:#aeb8cb;}</string>
-        </property>
-        <property name="frameShape">
-         <enum>QFrame::Shape::StyledPanel</enum>
-        </property>
-        <layout class="QVBoxLayout" name="localSideLayout">
-         <property name="leftMargin">
-          <number>8</number>
-         </property>
-         <property name="topMargin">
-          <number>8</number>
-         </property>
-         <property name="rightMargin">
-          <number>8</number>
-         </property>
-         <property name="bottomMargin">
-          <number>8</number>
-         </property>
-         <item>
-          <widget class="VideoFrameView" name="localVideolabel">
-           <property name="minimumSize">
-            <size>
-             <width>160</width>
-             <height>96</height>
-            </size>
-           </property>
-           <property name="styleSheet">
-            <string notr="true">QLabel{background:#070b12;color:#9aa7bd;border-radius:8px;}</string>
-           </property>
-           <property name="text">
-            <string>本地预览</string>
-           </property>
-           <property name="alignment">
-            <set>Qt::AlignmentFlag::AlignCenter</set>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="localHintFrame">
-           <property name="frameShape">
-            <enum>QFrame::Shape::StyledPanel</enum>
-           </property>
-           <layout class="QVBoxLayout" name="localHintLayout">
-            <property name="leftMargin">
-             <number>8</number>
-            </property>
-            <property name="topMargin">
-             <number>8</number>
-            </property>
-            <property name="rightMargin">
-             <number>8</number>
-            </property>
-            <property name="bottomMargin">
-             <number>8</number>
-            </property>
-            <item>
-             <widget class="QLabel" name="localHintTitle">
-              <property name="text">
-               <string>会议状态</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="localHintBody">
-              <property name="text">
-               <string>双击成员卡片可聚焦放大；右侧成员列表可执行主持人控制。</string>
-              </property>
-              <property name="wordWrap">
-               <bool>true</bool>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-        </layout>
-       </widget>
-      </item>
-     </layout>
+     <widget class="QFrame" name="remoteStageFrame">
+      <layout class="QVBoxLayout" name="remoteStageLayout">
+       <property name="spacing"><number>0</number></property>
+       <property name="leftMargin"><number>0</number></property>
+       <property name="topMargin"><number>0</number></property>
+       <property name="rightMargin"><number>0</number></property>
+       <property name="bottomMargin"><number>0</number></property>
+       <item>
+        <widget class="QFrame" name="focusBarFrame">
+         <layout class="QHBoxLayout" name="focusBarLayout">
+          <property name="spacing"><number>6</number></property>
+          <property name="leftMargin"><number>8</number></property>
+          <property name="topMargin"><number>2</number></property>
+          <property name="rightMargin"><number>8</number></property>
+          <property name="bottomMargin"><number>2</number></property>
+          <item>
+           <widget class="QToolButton" name="returnGridButton">
+            <property name="text"><string>返回宫格</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="focusStatusLabel">
+            <property name="text"><string></string></property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="focusStretch"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+          </item>
+          <item>
+           <widget class="QToolButton" name="previewButton">
+            <property name="text"><string>小窗</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QToolButton" name="fullScreenButton">
+            <property name="text"><string>全屏</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="VideoFrameView" name="remoteVideolabel"></widget>
+       </item>
+      </layout>
+     </widget>
     </item>
     <item>
      <widget class="QFrame" name="bottomControlFrame">
-      <property name="styleSheet">
-       <string notr="true">QFrame#bottomControlFrame{background:#1f2430;border:1px solid #2f3645;border-radius:8px;}
-QPushButton,QToolButton{background:#2f3b52;color:#eef3ff;border:1px solid #465778;border-radius:6px;padding:3px 9px;font-weight:600;min-height:22px;}
-QPushButton:hover,QToolButton:hover{background:#394661;}
-QPushButton#startReceiveButton{background:#3a4963;border-color:#536788;}
-QPushButton#logoutButton{background:#6a3a3a;border-color:#8a5252;}
-QPushButton#startMeetingButton{background:#2e86de;border-color:#4b9aea;}
-QPushButton#stopMeetingButton{background:#d64545;border-color:#e86b6b;}
-QPushButton#startRecordButton{background:#2f6f45;border-color:#4e9366;}
-QPushButton#stopRecordButton{background:#5c3b3b;border-color:#7e5353;}
-QToolButton::menu-indicator{image:none;}
-QFrame#ctrlSep1,QFrame#ctrlSep2{background:#3a4253;max-width:1px;min-width:1px;}
-QFrame#beautyStrengthFrame{background:#1a2230;border:1px solid #334055;border-radius:6px;}
-QLabel#beautyStrengthTitle,QLabel#beautyStrengthValueLabel{color:#9fb0cf;font-weight:600;}
-QSlider#beautyStrengthSlider::groove:horizontal{height:4px;background:#2f3b52;border-radius:2px;}
-QSlider#beautyStrengthSlider::handle:horizontal{width:12px;margin:-5px 0;border-radius:6px;background:#4b9aea;border:1px solid #6bb7ff;}
-QFrame#deviceEdgeFrame{background:#1a2230;border:1px solid #334055;border-radius:6px;}
-QComboBox{background:#232c3d;color:#e2e9f8;border:1px solid #425170;border-radius:4px;padding:2px 6px;min-height:22px;}
-QLabel#deviceEdgeTitle{color:#9fb0cf;font-weight:600;}</string>
-      </property>
-      <property name="frameShape">
-       <enum>QFrame::Shape::StyledPanel</enum>
-      </property>
-      <layout class="QVBoxLayout" name="bottomControlLayout">
-       <property name="spacing">
-        <number>4</number>
-       </property>
-       <property name="leftMargin">
-        <number>8</number>
-       </property>
-       <property name="topMargin">
-        <number>6</number>
-       </property>
-       <property name="rightMargin">
-        <number>8</number>
-       </property>
-       <property name="bottomMargin">
-        <number>6</number>
-       </property>
+      <layout class="QHBoxLayout" name="bottomControlLayout">
+       <property name="spacing"><number>4</number></property>
+       <property name="leftMargin"><number>12</number></property>
+       <property name="topMargin"><number>7</number></property>
+       <property name="rightMargin"><number>12</number></property>
+       <property name="bottomMargin"><number>7</number></property>
        <item>
-        <layout class="QHBoxLayout" name="bottomPrimaryRow">
-         <property name="spacing">
-          <number>4</number>
-         </property>
-         <item>
-          <widget class="QPushButton" name="startReceiveButton">
-           <property name="text">
-            <string>连接信令</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="logoutButton">
-           <property name="text">
-            <string>退出登录</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="ctrlSep1">
-           <property name="frameShape">
-            <enum>QFrame::Shape::VLine</enum>
-           </property>
-           <property name="frameShadow">
-            <enum>QFrame::Shadow::Plain</enum>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="startMeetingButton">
-           <property name="text">
-            <string>开始会议</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="stopMeetingButton">
-           <property name="text">
-            <string>结束会议</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="ctrlSep2">
-           <property name="frameShape">
-            <enum>QFrame::Shape::VLine</enum>
-           </property>
-           <property name="frameShadow">
-            <enum>QFrame::Shadow::Plain</enum>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="captureImageButton">
-           <property name="text">
-            <string>拍照</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="startRecordButton">
-           <property name="text">
-            <string>开始AV录制</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="stopRecordButton">
-           <property name="text">
-            <string>停止AV录制</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <spacer name="primaryRowSpacer">
-           <property name="orientation">
-            <enum>Qt::Orientation::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>30</width>
-             <height>20</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-        </layout>
+        <widget class="QPushButton" name="startMeetingButton">
+         <property name="text"><string>开启音视频</string></property>
+        </widget>
        </item>
        <item>
-        <layout class="QHBoxLayout" name="bottomSecondaryRow">
-         <property name="spacing">
-          <number>6</number>
-         </property>
-         <item>
-          <widget class="QToolButton" name="beautyMenuButton">
-           <property name="text">
-            <string>美颜</string>
-           </property>
-           <property name="popupMode">
-            <enum>QToolButton::ToolButtonPopupMode::MenuButtonPopup</enum>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QFrame" name="beautyStrengthFrame">
-           <property name="frameShape">
-            <enum>QFrame::Shape::StyledPanel</enum>
-           </property>
-           <layout class="QHBoxLayout" name="beautyStrengthLayout">
-            <property name="spacing">
-             <number>6</number>
-            </property>
-            <property name="leftMargin">
-             <number>8</number>
-            </property>
-            <property name="topMargin">
-             <number>4</number>
-            </property>
-            <property name="rightMargin">
-             <number>8</number>
-            </property>
-            <property name="bottomMargin">
-             <number>4</number>
-            </property>
-            <item>
-             <widget class="QLabel" name="beautyStrengthTitle">
-              <property name="text">
-               <string>强度</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QSlider" name="beautyStrengthSlider">
-              <property name="minimumSize">
-               <size>
-                <width>60</width>
-                <height>0</height>
-               </size>
-              </property>
-              <property name="minimum">
-               <number>0</number>
-              </property>
-              <property name="maximum">
-               <number>100</number>
-              </property>
-              <property name="value">
-               <number>60</number>
-              </property>
-              <property name="orientation">
-               <enum>Qt::Orientation::Horizontal</enum>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QLabel" name="beautyStrengthValueLabel">
-              <property name="minimumSize">
-               <size>
-                <width>26</width>
-                <height>0</height>
-               </size>
-              </property>
-              <property name="text">
-               <string>60</string>
-              </property>
-              <property name="alignment">
-               <set>Qt::AlignmentFlag::AlignRight|Qt::AlignmentFlag::AlignTrailing|Qt::AlignmentFlag::AlignVCenter</set>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-         <item>
-          <widget class="QToolButton" name="moreMenuButton">
-           <property name="text">
-            <string>更多</string>
-           </property>
-           <property name="popupMode">
-            <enum>QToolButton::ToolButtonPopupMode::MenuButtonPopup</enum>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <spacer name="bottomSpacer">
-           <property name="orientation">
-            <enum>Qt::Orientation::Horizontal</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>40</width>
-             <height>20</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-         <item>
-          <widget class="QFrame" name="deviceEdgeFrame">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="minimumSize">
-            <size>
-             <width>188</width>
-             <height>0</height>
-            </size>
-           </property>
-           <property name="frameShape">
-            <enum>QFrame::Shape::StyledPanel</enum>
-           </property>
-           <layout class="QHBoxLayout" name="deviceEdgeLayout">
-            <property name="spacing">
-             <number>6</number>
-            </property>
-            <property name="leftMargin">
-             <number>8</number>
-            </property>
-            <property name="topMargin">
-             <number>5</number>
-            </property>
-            <property name="rightMargin">
-             <number>8</number>
-            </property>
-            <property name="bottomMargin">
-             <number>5</number>
-            </property>
-            <item>
-             <widget class="QLabel" name="deviceEdgeTitle">
-              <property name="text">
-               <string>设备</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="cameraDevicecomboBox">
-              <property name="minimumSize">
-               <size>
-                <width>72</width>
-                <height>28</height>
-               </size>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="audioDevicecomboBox">
-              <property name="minimumSize">
-               <size>
-                <width>72</width>
-                <height>28</height>
-               </size>
-              </property>
-             </widget>
-            </item>
-           </layout>
-          </widget>
-         </item>
-        </layout>
+        <widget class="QToolButton" name="microphoneButton">
+         <property name="text"><string>静音</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="cameraButton">
+         <property name="text"><string>关视频</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="deviceMenuButton">
+         <property name="text"><string>设备</string></property><property name="popupMode"><enum>QToolButton::InstantPopup</enum></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="shareButton">
+         <property name="text"><string>共享</string></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="controlsLeft"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+       </item>
+       <item>
+        <widget class="QToolButton" name="chatButton">
+         <property name="text"><string>聊天</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="membersButton">
+         <property name="text"><string>成员</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="beautyMenuButton">
+         <property name="text"><string>美颜</string></property><property name="popupMode"><enum>QToolButton::InstantPopup</enum></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="startRecordButton">
+         <property name="text"><string>录制</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="moreMenuButton">
+         <property name="text"><string>更多</string></property><property name="popupMode"><enum>QToolButton::InstantPopup</enum></property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="controlsRight"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+       </item>
+       <item>
+        <widget class="QPushButton" name="startReceiveButton">
+         <property name="text"><string>离开会议</string></property>
+        </widget>
        </item>
       </layout>
      </widget>
     </item>
    </layout>
+   <widget class="QWidget" name="auxiliaryControls">
+    <property name="visible"><bool>false</bool></property>
+    <widget class="QPushButton" name="logoutButton">
+     <property name="text"><string>退出账号</string></property>
+    </widget>
+    <widget class="QPushButton" name="stopMeetingButton">
+     <property name="text"><string>停止会议</string></property>
+    </widget>
+    <widget class="QPushButton" name="stopRecordButton">
+     <property name="text"><string>停止录制</string></property>
+    </widget>
+    <widget class="QPushButton" name="captureImageButton">
+     <property name="text"><string>拍照</string></property>
+    </widget>
+    <widget class="QComboBox" name="cameraDevicecomboBox"></widget>
+    <widget class="QComboBox" name="audioDevicecomboBox"></widget>
+    <widget class="VideoFrameView" name="localVideolabel"></widget>
+   </widget>
   </widget>
   <widget class="QDockWidget" name="roomDock">
-   <property name="minimumSize">
-    <size>
-     <width>420</width>
-     <height>409</height>
-    </size>
-   </property>
-   <property name="maximumSize">
-    <size>
-     <width>420</width>
-     <height>524287</height>
-    </size>
-   </property>
-   <property name="styleSheet">
-    <string notr="true">QDockWidget{font-size:13px;}
-QListWidget#roomUserList{background:#111722;border:1px solid #2f394d;border-radius:6px;color:#e6edf8;outline:none;}
-QListWidget#roomUserList::item{padding:6px 6px;}
-QListWidget#roomUserList::item:selected{background:#2b3850;border:1px solid #48608a;border-radius:4px;}
-QTabWidget::pane{border:1px solid #2f394d;border-radius:6px;background:#1a2230;}
-QTabBar::tab{background:#263146;color:#ced8eb;padding:5px 10px;min-width:0;border-top-left-radius:4px;border-top-right-radius:4px;}
-QTabBar::tab:selected{background:#334260;color:#f3f7ff;}
-QPlainTextEdit#roomEventLog,QTextBrowser#chatMessageLog{background:#111722;border:1px solid #2f394d;border-radius:6px;color:#d6deef;}
-QTextEdit#chatInputEdit{background:#0f1622;border:1px solid #2f394d;border-radius:6px;color:#e7eefb;padding:4px 8px;}
-QTextEdit#chatInputEdit:focus{border:1px solid #4b628c;}
-QPushButton#sendChatButton,QPushButton#askAiButton{background:#344766;color:#f3f7ff;border:1px solid #4e648c;border-radius:6px;padding:4px 12px;}
-QPushButton#sendChatButton:hover,QPushButton#askAiButton:hover{background:#3b5275;}
-QPushButton#sendChatButton:pressed,QPushButton#askAiButton:pressed{background:#2e425f;}
-QPushButton#askAiButton:disabled{background:#1f2b3d;color:#7d8ca5;border:1px solid #2f394d;}</string>
-   </property>
-   <property name="windowTitle">
-    <string>房间成员</string>
-   </property>
-   <attribute name="dockWidgetArea">
-    <number>2</number>
-   </attribute>
+   <property name="windowTitle"><string>会议协作</string></property>
+   <attribute name="dockWidgetArea"><number>2</number></attribute>
    <widget class="QWidget" name="dockWidgetContents">
     <layout class="QVBoxLayout" name="roomDockLayout">
-     <property name="spacing">
-      <number>6</number>
-     </property>
-     <property name="leftMargin">
-      <number>6</number>
-     </property>
-     <property name="topMargin">
-      <number>6</number>
-     </property>
-     <property name="rightMargin">
-      <number>6</number>
-     </property>
-     <property name="bottomMargin">
-      <number>6</number>
-     </property>
-     <item>
-      <widget class="QFrame" name="roomHeaderFrame">
-       <property name="styleSheet">
-        <string notr="true">QFrame#roomHeaderFrame{background:#222a38;border:1px solid #303a4d;border-radius:6px;}
-QLabel{color:#dce5f8;font-weight:600;}</string>
-       </property>
-       <property name="frameShape">
-        <enum>QFrame::Shape::StyledPanel</enum>
-       </property>
-       <layout class="QHBoxLayout" name="roomHeaderLayout">
-        <property name="leftMargin">
-         <number>6</number>
-        </property>
-        <property name="topMargin">
-         <number>5</number>
-        </property>
-        <property name="rightMargin">
-         <number>6</number>
-        </property>
-        <property name="bottomMargin">
-         <number>5</number>
-        </property>
-        <item>
-         <widget class="QLabel" name="signalStateLabel">
-          <property name="text">
-           <string>信令: 未连接</string>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <spacer name="roomHeaderSpacer">
-          <property name="orientation">
-           <enum>Qt::Orientation::Horizontal</enum>
-          </property>
-          <property name="sizeHint" stdset="0">
-           <size>
-            <width>40</width>
-            <height>20</height>
-           </size>
-          </property>
-         </spacer>
-        </item>
-        <item>
-         <widget class="QLabel" name="roomCountLabel">
-          <property name="text">
-           <string>在线: 0</string>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
-     </item>
+     <property name="spacing"><number>0</number></property>
+     <property name="leftMargin"><number>0</number></property>
+     <property name="topMargin"><number>0</number></property>
+     <property name="rightMargin"><number>0</number></property>
+     <property name="bottomMargin"><number>0</number></property>
      <item>
       <widget class="QTabWidget" name="roomTabWidget">
-       <property name="currentIndex">
-        <number>2</number>
-       </property>
        <widget class="QWidget" name="memberTab">
-        <attribute name="title">
-         <string>成员</string>
-        </attribute>
+        <attribute name="title"><string>成员</string></attribute>
         <layout class="QVBoxLayout" name="memberTabLayout">
-         <property name="leftMargin">
-          <number>4</number>
-         </property>
-         <property name="topMargin">
-          <number>4</number>
-         </property>
-         <property name="rightMargin">
-          <number>4</number>
-         </property>
-         <property name="bottomMargin">
-          <number>4</number>
-         </property>
+         <property name="spacing"><number>8</number></property>
+         <property name="leftMargin"><number>10</number></property>
+         <property name="topMargin"><number>10</number></property>
+         <property name="rightMargin"><number>10</number></property>
+         <property name="bottomMargin"><number>10</number></property>
          <item>
-          <widget class="QListWidget" name="roomUserList"/>
+          <widget class="QLabel" name="roomCountLabel">
+           <property name="text"><string>0 人</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QListWidget" name="roomUserList"></widget>
          </item>
         </layout>
        </widget>
        <widget class="QWidget" name="eventTab">
-        <attribute name="title">
-         <string>事件</string>
-        </attribute>
+        <attribute name="title"><string>详情</string></attribute>
         <layout class="QVBoxLayout" name="eventTabLayout">
-         <property name="leftMargin">
-          <number>4</number>
-         </property>
-         <property name="topMargin">
-          <number>4</number>
-         </property>
-         <property name="rightMargin">
-          <number>4</number>
-         </property>
-         <property name="bottomMargin">
-          <number>4</number>
-         </property>
+         <property name="spacing"><number>8</number></property>
+         <property name="leftMargin"><number>10</number></property>
+         <property name="topMargin"><number>10</number></property>
+         <property name="rightMargin"><number>10</number></property>
+         <property name="bottomMargin"><number>10</number></property>
+         <item>
+          <widget class="QLabel" name="signalStateLabel">
+           <property name="text"><string>连接详情</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="meetingStatsLabel">
+           <property name="text"><string></string></property>
+          </widget>
+         </item>
          <item>
           <widget class="QPlainTextEdit" name="roomEventLog">
-           <property name="readOnly">
-            <bool>true</bool>
-           </property>
-           <property name="placeholderText">
-            <string>会议事件日志</string>
-           </property>
+           <property name="readOnly"><bool>true</bool></property>
           </widget>
          </item>
         </layout>
        </widget>
        <widget class="QWidget" name="chatTab">
-        <attribute name="title">
-         <string>聊天</string>
-        </attribute>
+        <attribute name="title"><string>聊天</string></attribute>
         <layout class="QVBoxLayout" name="chatTabLayout">
-         <property name="leftMargin">
-          <number>4</number>
-         </property>
-         <property name="topMargin">
-          <number>4</number>
-         </property>
-         <property name="rightMargin">
-          <number>4</number>
-         </property>
-         <property name="bottomMargin">
-          <number>4</number>
-         </property>
+         <property name="spacing"><number>8</number></property>
+         <property name="leftMargin"><number>10</number></property>
+         <property name="topMargin"><number>10</number></property>
+         <property name="rightMargin"><number>10</number></property>
+         <property name="bottomMargin"><number>10</number></property>
          <item>
-          <widget class="QTextBrowser" name="chatMessageLog">
-           <property name="readOnly">
-            <bool>true</bool>
-           </property>
-           <property name="placeholderText">
-            <string>消息中心：支持房间内文本聊天</string>
-           </property>
+          <widget class="QTextBrowser" name="chatMessageLog"></widget>
+         </item>
+         <item>
+          <widget class="QTextEdit" name="chatInputEdit">
+           <property name="acceptRichText"><bool>false</bool></property>
           </widget>
          </item>
          <item>
           <layout class="QHBoxLayout" name="chatInputLayout">
-           <property name="spacing">
-            <number>6</number>
-           </property>
+           <property name="spacing"><number>6</number></property>
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
            <item>
-            <widget class="QTextEdit" name="chatInputEdit">
-             <property name="minimumSize">
-              <size>
-               <width>0</width>
-               <height>56</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>16777215</width>
-               <height>56</height>
-              </size>
-             </property>
-             <property name="tabChangesFocus">
-              <bool>false</bool>
-             </property>
-             <property name="acceptRichText">
-              <bool>false</bool>
-             </property>
-             <property name="placeholderText">
-              <string>输入消息，Enter发送，Shift+Enter换行，@AI 提问助手</string>
-             </property>
+            <widget class="QLabel" name="destinationLabel">
+             <property name="text"><string>发给全体成员</string></property>
             </widget>
            </item>
            <item>
-            <widget class="QPushButton" name="askAiButton">
-             <property name="minimumSize">
-              <size>
-               <width>72</width>
-               <height>0</height>
-              </size>
-             </property>
-             <property name="toolTip">
-              <string>将当前输入发送给本地 AI 助手，不广播到房间</string>
-             </property>
-             <property name="text">
-              <string>AI助手</string>
-             </property>
-            </widget>
+            <spacer name="chatStretch"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
            </item>
            <item>
             <widget class="QPushButton" name="sendChatButton">
-             <property name="minimumSize">
-              <size>
-               <width>64</width>
-               <height>0</height>
-              </size>
-             </property>
-             <property name="text">
-              <string>发送</string>
-             </property>
+             <property name="text"><string>发送</string></property>
             </widget>
            </item>
           </layout>
@@ -844,189 +311,73 @@ QLabel{color:#dce5f8;font-weight:600;}</string>
         </layout>
        </widget>
        <widget class="QWidget" name="whiteboardTab">
-        <attribute name="title">
-         <string>白板</string>
-        </attribute>
+        <attribute name="title"><string>白板</string></attribute>
         <layout class="QVBoxLayout" name="whiteboardTabLayout">
-         <property name="leftMargin">
-          <number>4</number>
-         </property>
-         <property name="topMargin">
-          <number>4</number>
-         </property>
-         <property name="rightMargin">
-          <number>4</number>
-         </property>
-         <property name="bottomMargin">
-          <number>4</number>
-         </property>
+         <property name="spacing"><number>8</number></property>
+         <property name="leftMargin"><number>10</number></property>
+         <property name="topMargin"><number>10</number></property>
+         <property name="rightMargin"><number>10</number></property>
+         <property name="bottomMargin"><number>10</number></property>
          <item>
-          <layout class="QVBoxLayout" name="whiteboardToolbarLayout">
-           <property name="spacing">
-            <number>4</number>
-           </property>
+          <layout class="QHBoxLayout" name="whiteboardToolbarRow1">
+           <property name="spacing"><number>4</number></property>
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
            <item>
-            <layout class="QHBoxLayout" name="whiteboardToolbarRow1">
-             <property name="spacing">
-              <number>6</number>
-             </property>
-             <item>
-              <widget class="QToolButton" name="whiteboardPenButton">
-               <property name="text">
-                <string>画笔</string>
-               </property>
-               <property name="checkable">
-                <bool>true</bool>
-               </property>
-               <property name="checked">
-                <bool>true</bool>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QLabel" name="whiteboardColorLabel">
-               <property name="text">
-                <string>颜色</string>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QComboBox" name="whiteboardColorCombo">
-               <property name="minimumSize">
-                <size>
-                 <width>72</width>
-                 <height>0</height>
-                </size>
-               </property>
-               <item>
-                <property name="text">
-                 <string>红色</string>
-                </property>
-               </item>
-               <item>
-                <property name="text">
-                 <string>蓝色</string>
-                </property>
-               </item>
-               <item>
-                <property name="text">
-                 <string>绿色</string>
-                </property>
-               </item>
-               <item>
-                <property name="text">
-                 <string>黑色</string>
-                </property>
-               </item>
-              </widget>
-             </item>
-             <item>
-              <widget class="QLabel" name="whiteboardWidthLabel">
-               <property name="text">
-                <string>粗细</string>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QSpinBox" name="whiteboardWidthSpin">
-               <property name="minimum">
-                <number>1</number>
-               </property>
-               <property name="maximum">
-                <number>12</number>
-               </property>
-               <property name="value">
-                <number>3</number>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QPushButton" name="whiteboardUndoButton">
-               <property name="text">
-                <string>撤销</string>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <widget class="QPushButton" name="whiteboardClearButton">
-               <property name="text">
-                <string>清空白板</string>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <spacer name="whiteboardToolbarSpacer1">
-               <property name="orientation">
-                <enum>Qt::Orientation::Horizontal</enum>
-               </property>
-               <property name="sizeHint" stdset="0">
-                <size>
-                 <width>20</width>
-                 <height>20</height>
-                </size>
-               </property>
-              </spacer>
-             </item>
-            </layout>
+            <widget class="QToolButton" name="whiteboardPenButton">
+             <property name="text"><string>画笔</string></property><property name="checkable"><bool>true</bool></property><property name="checked"><bool>true</bool></property>
+            </widget>
            </item>
            <item>
-            <layout class="QHBoxLayout" name="whiteboardToolbarRow2">
-             <property name="spacing">
-              <number>6</number>
-             </property>
-             <item>
-              <widget class="QToolButton" name="whiteboardLockButton">
-               <property name="toolTip">
-                <string>仅主持人/联席主持可切换</string>
-               </property>
-               <property name="text">
-                <string>白板锁定</string>
-               </property>
-               <property name="checkable">
-                <bool>true</bool>
-               </property>
-              </widget>
-             </item>
-             <item>
-              <spacer name="whiteboardToolbarSpacer2">
-               <property name="orientation">
-                <enum>Qt::Orientation::Horizontal</enum>
-               </property>
-               <property name="sizeHint" stdset="0">
-                <size>
-                 <width>40</width>
-                 <height>20</height>
-                </size>
-               </property>
-              </spacer>
-             </item>
-            </layout>
+            <widget class="QComboBox" name="whiteboardColorCombo">
+             <item><property name="text"><string>红色</string></property></item>
+             <item><property name="text"><string>蓝色</string></property></item>
+             <item><property name="text"><string>绿色</string></property></item>
+             <item><property name="text"><string>黑色</string></property></item>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="whiteboardWidthSpin">
+             <property name="value"><number>3</number></property>
+            </widget>
+           </item>
+           <item>
+            <spacer name="penStretch"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+           </item>
+           <item>
+            <widget class="QPushButton" name="whiteboardUndoButton">
+             <property name="text"><string>撤销</string></property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="whiteboardToolbarRow2">
+           <property name="spacing"><number>4</number></property>
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
+           <item>
+            <widget class="QToolButton" name="whiteboardLockButton">
+             <property name="text"><string>锁定</string></property><property name="checkable"><bool>true</bool></property>
+            </widget>
+           </item>
+           <item>
+            <spacer name="lockStretch"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer>
+           </item>
+           <item>
+            <widget class="QPushButton" name="whiteboardClearButton">
+             <property name="text"><string>清空白板</string></property>
+            </widget>
            </item>
           </layout>
          </item>
          <item>
           <widget class="QLabel" name="whiteboardCanvasLabel">
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>220</height>
-            </size>
-           </property>
-           <property name="mouseTracking">
-            <bool>true</bool>
-           </property>
-           <property name="styleSheet">
-            <string notr="true">QLabel#whiteboardCanvasLabel{background:#ffffff;border:1px solid #cfd8ea;border-radius:6px;color:#4b5c78;}</string>
-           </property>
-           <property name="text">
-            <string>白板区域（按住鼠标左键绘制）</string>
-           </property>
-           <property name="scaledContents">
-            <bool>true</bool>
-           </property>
-           <property name="alignment">
-            <set>Qt::AlignmentFlag::AlignCenter</set>
-           </property>
+           <property name="scaledContents"><bool>true</bool></property><property name="alignment"><set>Qt::AlignCenter</set></property>
           </widget>
          </item>
         </layout>
@@ -1036,17 +387,6 @@ QLabel{color:#dce5f8;font-weight:600;}</string>
     </layout>
    </widget>
   </widget>
-  <widget class="QMenuBar" name="menubar">
-   <property name="geometry">
-    <rect>
-     <x>0</x>
-     <y>0</y>
-     <width>1366</width>
-     <height>25</height>
-    </rect>
-   </property>
-  </widget>
-  <widget class="QStatusBar" name="statusbar"/>
  </widget>
  <customwidgets>
   <customwidget>
