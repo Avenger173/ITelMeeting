@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
@@ -51,6 +53,23 @@ int bodySize()
     return qMax(14, pixels);
 }
 
+static QString menuRules(const Colors& theme)
+{
+    return QStringLiteral(R"(
+        QMenu { background:%1; color:%2; border:1px solid %3; padding:5px; font-size:%4px; }
+        QMenu::item { padding:7px 28px; border-radius:6px; }
+        QMenu::item:selected { background:%5; color:%1; }
+        QMenu::item:disabled { background:%1; color:%6; }
+        QMenu::separator { height:1px; background:%3; margin:4px 9px; }
+    )").arg(theme.surface.name(),theme.text.name(),(theme.highContrast ? theme.text : theme.tint(22)).name())
+       .arg(bodySize()).arg(theme.accent.name(),theme.secondary.name());
+}
+
+void styleMenu(QMenu* menu)
+{
+    menu->setStyleSheet(menuRules(colors()));
+}
+
 void apply(QWidget* root)
 {
     const auto theme = colors();
@@ -72,7 +91,8 @@ void apply(QWidget* root)
         + QStringLiteral("}");
     const QString stylesheet = QStringLiteral(R"(
         QWidget#navigation, QDialog#accountDialog, QWidget#accountContent { background: %1; }
-        QScrollArea, QScrollArea > QWidget, QWidget#workspaceContent { background: %2; border: none; }
+        QScrollArea, QScrollArea > QWidget, QWidget#workspaceContent, QFrame#loginCard { background: %2; border: none; }
+        QFrame#loginCard QCheckBox { color:%3; spacing:7px; }
         QLabel { color: %3; background: transparent; }
         QLabel[role="secondary"], QLabel[role="hint"] { color: %4; }
         QLabel[role="error"] { color: %6; }
@@ -106,13 +126,10 @@ void apply(QWidget* root)
         QScrollBar::handle:vertical { background: %4; border-radius: 4px; min-height: 28px; margin: 2px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-        QMenu { background: %2; color: %3; border: 1px solid %9; padding: 5px; }
-        QMenu::item { padding: 8px 18px; }
-        QMenu::item:selected { background: %5; color: %2; }
     )").arg(theme.canvas.name(), theme.surface.name(), theme.text.name(), theme.secondary.name(),
              theme.accent.name(), theme.danger.name(), theme.tint(7).name(), theme.tint(13).name(),
              (theme.highContrast ? theme.text : theme.tint(19)).name());
-    root->setStyleSheet(font + stylesheet + QStringLiteral(R"(
+    root->setStyleSheet(font + stylesheet + menuRules(theme) + QStringLiteral(R"(
         QLabel[role="title"] { font-size: %1px; }
         QLabel[role="heading"], QLabel[role="brand"] { font-size: %2px; }
         QLabel[role="hint"] { font-size: %3px; }
@@ -120,6 +137,64 @@ void apply(QWidget* root)
     )").arg(qRound(body * 1.65)).arg(qRound(body * 1.25)).arg(body - 1).arg(body + 2));
     for (auto* action : root->findChildren<QAction*>("clearField"))
         action->setIcon(icon(Symbol::Clear, theme.secondary));
+}
+
+static void setupMessage(QMessageBox& box, const QString& title, const QString& detail)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    box.setOption(QMessageBox::Option::DontUseNativeDialog);
+#endif
+    box.setObjectName("desktopMessage");
+    box.setWindowTitle("SmartMeet");
+    box.setTextFormat(Qt::PlainText);
+    box.setText(title);
+    box.setInformativeText(detail);
+    if (auto* message=box.findChild<QLabel*>("qt_msgbox_informativelabel"))
+        message->setTextFormat(Qt::PlainText);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box.setAccessibleName(title);
+    const auto refresh = [&box] {
+        apply(&box);
+        const auto theme = colors();
+        box.setStyleSheet(box.styleSheet()+QStringLiteral(R"(
+            QMessageBox { background:%1; }
+            QLabel#qt_msgbox_label { font-size:%2px; font-weight:600; min-width:300px; }
+            QLabel#qt_msgbox_informativelabel { color:%3; padding:5px 0 12px; }
+            QPushButton { min-width:60px; }
+            QPushButton[role="danger"]:hover { background:%4; color:%1; }
+        )").arg(theme.surface.name()).arg(qRound(bodySize()*1.25))
+           .arg(theme.secondary.name(),theme.danger.name()));
+    };
+    refresh();
+    box.ensurePolished();
+    box.adjustSize();
+    QObject::connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,&box,refresh);
+}
+
+bool confirm(QWidget* owner, const QString& title, const QString& detail, const QString& action, ActionType type)
+{
+    QMessageBox box(owner);
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    auto* proceed = box.button(QMessageBox::Yes);
+    proceed->setText(action);
+    proceed->setProperty("role",type==ActionType::Destructive ? "danger" : "primary");
+    auto* cancel = box.button(QMessageBox::No);
+    cancel->setText("取消");
+    cancel->setProperty("role","outline");
+    box.setDefaultButton(QMessageBox::No);
+    box.setEscapeButton(QMessageBox::No);
+    setupMessage(box,title,detail);
+    return box.exec()==QMessageBox::Yes;
+}
+
+void warning(QWidget* owner, const QString& title, const QString& detail)
+{
+    QMessageBox box(owner);
+    box.setStandardButtons(QMessageBox::Ok);
+    box.button(QMessageBox::Ok)->setText("知道了");
+    box.button(QMessageBox::Ok)->setProperty("role","primary");
+    setupMessage(box,title,detail);
+    box.exec();
 }
 
 void setupReadingPane(QWidget* root, const QSize& preferred)

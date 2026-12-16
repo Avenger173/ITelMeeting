@@ -292,6 +292,11 @@ void MeetingArchiveWidget::list(bool more){
  const QString identity=QUuid::createUuid().toString(QUuid::Id128);
  track(QJsonObject{{"type","archive_list"},{"request_id",identity},{"before",more?listBefore:0},{"before_session",more?listBoundary:QString()}},"list");
 }
+bool MeetingArchiveWidget::prepareClose()
+{
+    return !summary || summary->prepareSessionChange();
+}
+
 void MeetingArchiveWidget::select(){
  const int row=meetings->currentRow();if(row<0||row>=records.size())return;
  if(!selected.isEmpty() && selected.value("session_id")==records[row].toObject().value("session_id")){
@@ -299,7 +304,7 @@ void MeetingArchiveWidget::select(){
     updateLayout();
     return;
  }
- if (summary && !summary->prepareSessionChange()) {
+ if (!prepareClose()) {
     const QSignalBlocker block(meetings);
     for (int index=0;index<records.size();++index)
         if (records.at(index).toObject().value("session_id")==selected.value("session_id")) meetings->setCurrentRow(index);

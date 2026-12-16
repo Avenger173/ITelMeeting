@@ -51,6 +51,7 @@ set(PROJECT_SOURCES
         workbenchwindow.cpp
         workbenchwindow.h
         desktopstyle.cpp desktopstyle.h
+        sharesourcedialog.cpp sharesourcedialog.h
         workspaceview.cpp workspaceview.h
         accountdialog.cpp accountdialog.h
         meetingarchivewidget.cpp

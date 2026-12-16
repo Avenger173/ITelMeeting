@@ -1,16 +1,19 @@
 #include "../../accountdialog.h"
+#include "../../desktopstyle.h"
 #include "../../workspaceview.h"
 
 #include <QAction>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStyleHints>
 #include <QTest>
 #include <QSignalSpy>
 #include <QToolButton>
+#include <QTimer>
 
 class WorkspaceCheck : public QObject {
     Q_OBJECT
@@ -32,6 +35,51 @@ class WorkspaceCheck : public QObject {
     }
 
 private slots:
+    void confirmationsHaveSafeDefaults()
+    {
+        QWidget owner;
+        owner.show();
+        bool safe = false;
+        bool captured = false;
+        QTimer::singleShot(60,&owner,[&] {
+            auto* box = owner.findChild<QMessageBox*>("desktopMessage");
+            if (!box) return;
+            auto* cancel = box->button(QMessageBox::No);
+            safe = cancel && cancel->text()=="取消" && cancel==box->escapeButton()
+                && cancel==box->defaultButton() && box->textFormat()==Qt::PlainText
+                && box->button(QMessageBox::Yes)->text()=="移出成员";
+            captured = box->grab().save("ui4-confirm.png");
+            QTest::keyClick(box,Qt::Key_Return);
+        });
+        QVERIFY(!DesktopStyle::confirm(&owner,"移出成员？","林夏将离开本场会议，其他成员不受影响。",
+                                      "移出成员",DesktopStyle::ActionType::Destructive));
+        QVERIFY(safe && captured);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+        QTimer::singleShot(60,&owner,[&] {
+            auto* box = owner.findChild<QMessageBox*>("desktopMessage");
+            if (!box) return;
+            captured = box->grab().save("ui4-transcription.png");
+            box->button(QMessageBox::Yes)->click();
+        });
+        QVERIFY(DesktopStyle::confirm(&owner,"开启共享转写？",
+            "请先告知参会成员。本场公开音轨将用于识别，获授权成员可以查看已保存的文字。\n\n识别可能有误，停止时尚未提交的片段可能丢失。",
+            "确认开启"));
+        QVERIFY(captured);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QGuiApplication::styleHints()->unsetColorScheme();
+#endif
+        QTimer::singleShot(60,&owner,[&] {
+            auto* box = owner.findChild<QMessageBox*>("desktopMessage");
+            if (!box) return;
+            captured = box->grab().save("ui4-warning.png");
+            QTest::keyClick(box,Qt::Key_Escape);
+        });
+        DesktopStyle::warning(&owner,"无法保存录像","请选择有写入权限的目录。\nD:/SmartMeetData/Recordings/组会.mp4");
+        QVERIFY(captured);
+    }
+
     void invitationsRequireConfirmation()
     {
         WorkspaceView view(new QWidget);

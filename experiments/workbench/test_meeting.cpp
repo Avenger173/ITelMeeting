@@ -1,6 +1,11 @@
 #include "../../mainwindow.h"
+#include "../../sharesourcedialog.h"
 
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
 #include <QPainter>
+#include <QScreen>
 #include <QSettings>
 #include <QStyleHints>
 #include <QTabWidget>
@@ -68,6 +73,69 @@ private slots:
         qputenv("SMARTMEET_CONFIG",configuration.fileName().toUtf8());
     }
 
+    void shareSourceSelection()
+    {
+        const QVector<ShareSourceCandidate> candidates{
+            {false,0,0,"屏幕 1 · 1920 × 1080","test"},
+            {true,0,11,"窗口：课题组例会 · 研究进展汇报.pptx"},
+            {true,0,12,"窗口：课题组例会 · 研究进展汇报.pptx"},
+            {true,0,13,"窗口：SmartMeet · 录制回放与共享转写 · 多人讨论 · 对照实验原始数据 · 综合分析 · 2026 年 12 月"}
+        };
+        using Mode = ShareSourceDialog::Mode;
+        ShareSourceDialog dialog(candidates,0,Mode::Start,nullptr);
+        dialog.resize(460,410);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto* search = dialog.findChild<QLineEdit*>("sourceSearch");
+        auto* confirm = dialog.findChild<QPushButton*>("confirmShareSource");
+        auto* list = dialog.findChild<QListWidget*>("sourceList");
+        auto* scope = dialog.findChild<QLabel*>("sourceScope");
+        QCOMPARE(dialog.selectedIndex(),0);
+        QVERIFY(scope->text().contains("整个屏幕"));
+        QVERIFY(confirm->isEnabled());
+        search->setText("找不到的来源");
+        QVERIFY(!confirm->isEnabled());
+        QCOMPARE(dialog.selectedIndex(),-1);
+        search->setText("PPTX");
+        QTest::keyClick(search,Qt::Key_Return);
+        QVERIFY(dialog.isVisible());
+        QVERIFY(list->item(0)->isHidden());
+        list->setCurrentRow(2);
+        QCOMPARE(dialog.selectedIndex(),2);
+        QVERIFY(scope->text().contains("所选窗口"));
+        search->clear();
+        QTest::qWait(50);
+        QCOMPARE(dialog.selectedIndex(),2);
+        QVERIFY(dialog.grab().save("ui4-share.png"));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+        QTest::qWait(60);
+        const bool dark = dialog.grab().save("ui4-share-dark.png");
+        QGuiApplication::styleHints()->unsetColorScheme();
+        QVERIFY(dark);
+#endif
+        confirm->click();
+        QCOMPARE(dialog.result(),int(QDialog::Accepted));
+
+        ShareSourceDialog stale(candidates,-1,Mode::Switch,nullptr);
+        stale.show();
+        QVERIFY(!stale.findChild<QPushButton*>("confirmShareSource")->isEnabled());
+        QTest::keyClick(&stale,Qt::Key_Escape);
+        QCOMPARE(stale.result(),int(QDialog::Rejected));
+    }
+
+    void missingSourceDoesNotCaptureDesktop()
+    {
+        QVERIFY(VideoCapture::grabShareTarget(-1,{},0).isNull());
+        QVERIFY(VideoCapture::grabShareTarget(0,"not-the-selected-display",0).isNull());
+#ifdef Q_OS_WIN
+        QWidget hidden;
+        const auto windowId = quint64(hidden.winId());
+        QVERIFY(windowId!=0);
+        QVERIFY(VideoCapture::grabShareTarget(0,QGuiApplication::primaryScreen()->name(),windowId).isNull());
+#endif
+    }
+
     void meetingLayout()
     {
         MainWindow window;
@@ -94,7 +162,20 @@ private slots:
         tool("startRecordButton")->click();
         QVERIFY(!window.isRecording);
         QVERIFY(window.meetingNotice->isVisible());
-        window.meetingNotice->hide();
+        QVERIFY(!window.noticeFolder->isVisible());
+        window.showMeetingNotice("录制已保存 · 课题组例会.mp4","D:/SmartMeetData/Recordings");
+        QVERIFY(window.noticeFolder->isVisible());
+        QTest::qWait(50);
+        QVERIFY(window.grab().save("ui4-notice.png"));
+        window.findChild<QPushButton*>("dismissNotice")->click();
+        QVERIFY(!window.meetingNotice->isVisible());
+        auto* more = tool("moreMenuButton")->menu();
+        more->popup(window.mapToGlobal(QPoint(100,50)));
+        QTRY_VERIFY(more->isVisible());
+        QTest::qWait(60);
+        QVERIFY(more->grab().save("ui4-menu.png"));
+        QTest::keyClick(more, Qt::Key_Escape);
+        QTRY_VERIFY(!more->isVisible());
 
         setMembers(window, 2, true);
         QCOMPARE(window.gridCount, 2);
@@ -201,6 +282,15 @@ private slots:
         window.resize(520,400);
         snapshot(window, "compact");
         verifyControls(window);
+        window.shareUnavailable = true;
+        window.refreshSelfControlActions();
+        window.showMeetingNotice("无法采集所选内容，共享已暂停。请重新选择共享内容。");
+        QTest::qWait(60);
+        QCOMPARE(window.findChild<QLabel*>("shareBadgeLabel")->text(),QString("共享暂停"));
+        QVERIFY(!window.noticeFolder->isVisible());
+        QVERIFY(window.grab().save("ui4-paused.png"));
+        verifyControls(window);
+        window.shareUnavailable = false;
         QVERIFY(tool("startRecordButton")->isVisible());
         QVERIFY(tool("shareButton")->isVisible());
         window.isRecording = false;

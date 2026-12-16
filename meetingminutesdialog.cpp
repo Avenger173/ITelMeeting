@@ -9,7 +9,6 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
@@ -169,7 +168,10 @@ void MeetingMinutesDialog::updateControls()
 bool MeetingMinutesDialog::discardChanges()
 {
     if (!dirty && pendingSave.isEmpty()) return true;
-    return QMessageBox::question(this,QStringLiteral("丢弃本地修改？"),QStringLiteral("本地修改尚未确认保存。建议先导出副本；刷新或重新起草会丢弃这些修改。超时的保存可能已提交。是否继续丢弃？"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No) == QMessageBox::Yes;
+    return DesktopStyle::confirm(this,"丢弃本地纪要修改？",
+        pendingSave.isEmpty() ? "未保存的修改将丢失。要保留草稿，请取消并先导出副本。"
+                              : "服务器尚未确认保存，丢弃本机草稿不会撤回已提交的内容。建议先导出副本。",
+        "丢弃修改",DesktopStyle::ActionType::Destructive);
 }
 
 void MeetingMinutesDialog::reject()

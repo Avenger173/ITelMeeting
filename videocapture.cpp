@@ -9,6 +9,10 @@
 #include <QList>
 #include <QPixmap>
 #include <QScreen>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#undef small
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -286,12 +290,12 @@ void VideoCapture::stop()
 }
 
 //  保存最近一帧图像到指定路径
-void VideoCapture::capturePhoto(const QString &path)
+bool VideoCapture::capturePhoto(const QString &path)
 {
     QMutexLocker locker(&mutex);
-    if (!lastFrame.isNull()) {
-        lastFrame.save(path);
-    }
+    const QImage frame = lastFrame;
+    locker.unlock();
+    return !frame.isNull() && frame.save(path);
 }
 
 // 在设备切换时重开摄像头
@@ -321,6 +325,7 @@ void VideoCapture::captureLoop()
     // 输出节流（默认 30fps，可动态调整）
     qint64 lastSend = 0;    //初始化 lastSend 记录上一次发送帧的时间戳，用于帧率控制
     quint64 appliedSourceRevision = 0;
+    quint64 unavailableRevision = 0;
     QString reportedBeautyBackend;
     QString reportedFaceStatus;
     FaceLandmarkTracker faceTracker;
@@ -470,45 +475,24 @@ void VideoCapture::captureLoop()
                 continue;
             }
         } else {    //屏幕/窗口采集分支
+            if (unavailableRevision && unavailableRevision==frameSourceRevision) {
+                QThread::msleep(40);
+                continue;
+            }
             int targetScreen = 0;
+            QString targetName;
             quint64 targetWindow = 0;
             {
                 QMutexLocker locker(&mutex);
                 targetScreen = shareScreenIndex;
+                targetName = shareScreenName;
                 targetWindow = shareWindowId;
             }
 
-            QPixmap shot;
-
-            // 1) 优先抓窗口
-            if (targetWindow != 0) {
-                const WId wid = static_cast<WId>(targetWindow);
-                const auto screens = QGuiApplication::screens();
-                for (QScreen *s : screens) {
-                    if (!s) continue;
-                    shot = s->grabWindow(wid);
-                    if (!shot.isNull()) break;
-                }
-            }
-
-            // 2) 失败则抓屏幕
+            const QPixmap shot = grabShareTarget(targetScreen,targetName,targetWindow);
             if (shot.isNull()) {
-                const auto screens = QGuiApplication::screens();
-                QScreen *screen = nullptr;
-                if (targetScreen >= 0 && targetScreen < screens.size()) {
-                    screen = screens[targetScreen];
-                } else {
-                    screen = QGuiApplication::primaryScreen();
-                }
-                if (!screen) {
-                    QThread::msleep(30);
-                    continue;
-                }
-                shot = screen->grabWindow(0);
-            }
-
-            if (shot.isNull()) {
-                QThread::msleep(30);
+                unavailableRevision = frameSourceRevision;
+                emit shareTargetUnavailable(frameSourceRevision);
                 continue;
             }
             //去除透明通道：窗口 / 屏幕截图默认可能带 Alpha 通道（如 Format_ARGB32），转换为 RGB888 可减少数据量，且符合多数视频编码 / 传输的格式要求
@@ -836,11 +820,31 @@ quint64 VideoCapture::setCaptureMode(int mode)
     return sourceRevision;
 }
 
-//设置屏幕共享目标（屏幕索引或窗口句柄）
+QPixmap VideoCapture::grabShareTarget(int screenIndex, const QString& screenName, quint64 windowId)
+{
+    const auto screens = QGuiApplication::screens();
+    if (!windowId) {
+        auto* screen = screens.value(screenIndex);
+        if (!screen || screen->name()!=screenName) return {};
+        return screen->grabWindow(0);
+    }
+#ifdef Q_OS_WIN
+    const auto handle = reinterpret_cast<HWND>(static_cast<quintptr>(windowId));
+    if (!IsWindowVisible(handle) || IsIconic(handle)) return {};
+#endif
+    for (auto* screen : screens) {
+        const auto image = screen->grabWindow(static_cast<WId>(windowId));
+        if (!image.isNull()) return image;
+    }
+    return {};
+}
+
 void VideoCapture::setShareTarget(int screenIndex, quint64 windowId)
 {
     QMutexLocker locker(&mutex);
-    shareScreenIndex = std::max(0, screenIndex);
+    const auto* screen = QGuiApplication::screens().value(screenIndex);
+    shareScreenIndex = screen ? screenIndex : -1;
+    shareScreenName = screen ? screen->name() : QString();
     shareWindowId = windowId;
 }
 

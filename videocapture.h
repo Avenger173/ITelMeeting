@@ -25,7 +25,7 @@ public:
     ~VideoCapture();
     bool open(int deviceIndex);
     void stop();
-    void capturePhoto(const QString &path);
+    bool capturePhoto(const QString &path);
     QStringList availableCameras(); //枚举系统中所有可用的摄像头设备，返回设备列表
     bool reopen(int deviceIndex);   //关闭当前打开的摄像头，重新打开指定索引的摄像头
     QSize frameSize() const;
@@ -34,6 +34,7 @@ signals:
     // 发送 RGB888 图像帧
     void frameCaptured(const QImage &frame);
     void captureSourceApplied(int mode, quint64 revision);
+    void shareTargetUnavailable(quint64 revision);
     void segmentationFrameReady(const QImage &frame);
     void beautyBackendChanged(const QString& description);
     void faceTrackingStatusChanged(const QString& status);
@@ -58,6 +59,10 @@ public slots:
     void clearVirtualBackgroundMask();
 
 private:
+#ifdef SMARTMEET_MEETING_UI_CHECK
+    friend class MeetingCheck;
+#endif
+    static QPixmap grabShareTarget(int screenIndex, const QString& screenName, quint64 windowId);
     bool ensureFaceCascadeLoaded(); //确保人脸检测的级联分类器（CascadeClassifier）已加载
     std::vector<cv::Rect> detectFaces(const cv::Mat &frame);//对输入帧进行人脸检测，返回所有人脸的位置，std::vector<cv::Rect>，OpenCV 的矩形向量，存储检测到的所有人脸区域
     void applyBeautyFilter(cv::Mat &frame, int style, int level);//对输入帧应用指定风格和等级的美颜滤镜
@@ -71,6 +76,7 @@ private:
     CaptureMode captureMode = CaptureMode::Camera;
     quint64 sourceRevision = 0;
     int shareScreenIndex = 0;
+    QString shareScreenName;
     quint64 shareWindowId = 0;
     int targetFps = 30;
     int shareMaxWidth = 1920;

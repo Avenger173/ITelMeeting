@@ -2,6 +2,7 @@
 #include "accountdialog.h"
 #include "apppaths.h"
 #include "clientsession.h"
+#include "desktopstyle.h"
 #include "mainwindow.h"
 #include "meetingarchivewidget.h"
 #include "meetinginvite.h"
@@ -12,7 +13,6 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
-#include <QMessageBox>
 #include <QScreen>
 #include <QSettings>
 #include <QStyleHints>
@@ -191,8 +191,10 @@ void WorkbenchWindow::joinMeeting(const QString& room, bool create)
         return;
     }
     if (meetingWindow && meetingWindow->workspaceInMeeting() && meetingWindow->workspaceRoom() != room
-        && QMessageBox::question(this, QStringLiteral("切换会议"), QStringLiteral("需先离开当前会议再加入另一场会议，是否继续？"),
-                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        && !DesktopStyle::confirm(this, QString("切换到会议 %1？").arg(room),
+            QString("将先离开会议 %1，停止本机音视频和录制。其他成员可以继续参会。").arg(meetingWindow->workspaceRoom()),
+            create ? "离开并创建" : "离开并加入")) return;
+    if (!session->ready() || applicationClosing) return;
     ensureMeetingWindow();
     meetingWindow->joinWorkspaceRoom(room, create);
 }
@@ -212,8 +214,10 @@ void WorkbenchWindow::updateAccount()
 void WorkbenchWindow::logoutAccount()
 {
     if (meetingWindow && meetingWindow->workspaceInMeeting()
-        && QMessageBox::question(this, QStringLiteral("退出账号"), QStringLiteral("退出账号将同时离开当前会议，是否继续？"),
-                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        && !DesktopStyle::confirm(profileDialog, "退出账号并离开会议？",
+            "本机将停止参会并清除自动登录凭证。只想离开本场，请在会场点“离开”。",
+            "退出账号",DesktopStyle::ActionType::Destructive)) return;
+    if (!archives->prepareClose()) return;
     if (meetingWindow) {
         meetingWindow->close();
         delete meetingWindow.data();
@@ -257,9 +261,9 @@ void WorkbenchWindow::openRecordings()
 {
     QString error;
     const QString directory = AppPaths::recordingsDirectory(&error);
-    if (directory.isEmpty()) { QMessageBox::warning(this,QStringLiteral("录制目录"),error); return; }
+    if (directory.isEmpty()) { DesktopStyle::warning(this,"录制目录不可用",error); return; }
     if (!QDir().mkpath(directory) || !QDesktopServices::openUrl(QUrl::fromLocalFile(directory)))
-        QMessageBox::warning(this,QStringLiteral("打开文件夹"),QStringLiteral("无法打开录制目录，请检查磁盘和目录权限。\n%1").arg(QDir::toNativeSeparators(directory)));
+        DesktopStyle::warning(this,"无法打开录制目录",QString("请检查磁盘是否可用、目录是否允许访问。\n%1").arg(QDir::toNativeSeparators(directory)));
 }
 
 void WorkbenchWindow::shutdownMeeting()
@@ -274,7 +278,17 @@ void WorkbenchWindow::shutdownMeeting()
 
 void WorkbenchWindow::closeEvent(QCloseEvent* event)
 {
-    if(meetingWindow&&meetingWindow->workspaceInMeeting()&&!applicationClosing&&QMessageBox::question(this,QStringLiteral("退出软件"),QStringLiteral("会议仍在运行，退出软件会结束本机参会。是否退出？"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes){event->ignore();return;}
+    if (meetingWindow && meetingWindow->workspaceInMeeting() && !applicationClosing
+        && !DesktopStyle::confirm(this, "离开会议并退出 SmartMeet？",
+            "本机将停止参会和录制，账号保持登录。若要继续参会，请改为最小化工作台。",
+            "退出软件", DesktopStyle::ActionType::Destructive)) {
+        event->ignore();
+        return;
+    }
+    if (!applicationClosing && !archives->prepareClose()) {
+        event->ignore();
+        return;
+    }
     shutdownMeeting();
     event->accept();
     QMetaObject::invokeMethod(qApp,"quit",Qt::QueuedConnection);

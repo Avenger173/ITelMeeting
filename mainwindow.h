@@ -6,6 +6,7 @@
 #include "beautysettings.h"
 #include "videoframeview.h"
 class BeautySettingsDialog;
+struct ShareSourceCandidate;
 class QMenu;
 class ClientSession;
 class QTextBrowser;
@@ -182,7 +183,8 @@ private:
     void focusMember(const QString& stream);
     void arrangeTiles();
     void placePreview();
-    void showMeetingNotice(const QString& text);
+    void showMeetingNotice(const QString& text, const QString& folder = {});
+    void updateNoticeText();
     bool surfaceReady = false;
     bool automaticFloat = false;
     bool dockWasVisible = false;
@@ -193,7 +195,10 @@ private:
     int gridCount = -1;
     Qt::WindowStates priorWindowState;
     QPointer<QWidget> priorFocus;
-    QLabel* meetingNotice = nullptr;
+    QFrame* meetingNotice = nullptr;
+    QLabel* noticeText = nullptr;
+    QPushButton* noticeFolder = nullptr;
+    QString noticeDirectory;
     QTimer* noticeTimer = nullptr;
     QMenu* microphoneMenu = nullptr;
     QMenu* cameraMenu = nullptr;
@@ -240,14 +245,6 @@ private:
     void sendSignalCmd(const QString &toStream, const QString &action); // 发送管理命令
     void sendSignalChat(const QString &content);              // 发送聊天消息
 
-    // 屏幕共享候选项（屏幕或窗口）
-    struct ShareSourceCandidate
-    {
-        bool isWindow = false; // false=屏幕, true=窗口
-        int screenIndex = 0;   // 屏幕索引
-        quint64 windowId = 0;  // 窗口句柄（Windows）
-        QString label;         // UI 显示名
-    };
     QVector<ShareSourceCandidate> buildShareSourceCandidates() const; // 枚举共享源
     bool chooseShareSource(bool starting = false);
 
@@ -374,7 +371,7 @@ private:
     AvRecorder *recorder = nullptr; // 录制器
     bool camRecording = false;      // 摄像头视频录制标志
     QString recordingFilePath;      // 当前录制的绝对路径
-    void finishRecording(bool showSavedDialog);
+    void finishRecording(bool notifySaved);
     int recFps = 30;                // 录制帧率
     qint64 lastPushMs = 0;          // 上次推送录制时间（调试/节流）
     std::shared_ptr<std::atomic_int> videoQueueDepthToken = std::make_shared<std::atomic_int>(0); // 编码在途帧计数
@@ -545,6 +542,7 @@ private:
     bool focusPreviewFullScreen = false;         // 焦点是否全屏预览
     bool localScreenShareOn = false;             // 本端是否屏幕共享中
     bool shareSourcePending = false;
+    bool shareUnavailable = false;
     bool shareStateAwaitingEcho = false;
     quint64 pendingSourceRevision = 0;
     QString pendingStopShareRequest;

@@ -23,7 +23,6 @@
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QTextBrowser>
@@ -155,7 +154,9 @@ AiAssistantDialog::AiAssistantDialog(QWidget *parent)
     });
     connect(privateHistory,&PrivateAssistantClient::statusChanged,privateHistoryStatus,&QLabel::setText);
     connect(restorePrivateButton,&QPushButton::clicked,this,[this]{
-        if (!historyTurns.isEmpty() && QMessageBox::question(this,QStringLiteral("恢复私有对话"),QStringLiteral("用服务器最近对话替换当前本机显示？未勾选保存的问答不会保留。"),QMessageBox::Yes | QMessageBox::No,QMessageBox::No) != QMessageBox::Yes) return;
+        if (!historyTurns.isEmpty() && !DesktopStyle::confirm(this,"恢复本场最近对话？",
+            "恢复后将替换当前对话，未保存的问答会丢失。不会读取其他场次的记录。",
+            "替换并恢复",DesktopStyle::ActionType::Destructive)) return;
         privateHistory->restore();
     });
     connect(earlierPrivateButton,&QPushButton::clicked,this,[this]{ privateHistory->restore(true); });
@@ -192,8 +193,9 @@ AiAssistantDialog::AiAssistantDialog(QWidget *parent)
 
     connect(ui->sendButton, &QPushButton::clicked, this, &AiAssistantDialog::onSendClicked, Qt::UniqueConnection);
     connect(ui->clearButton, &QPushButton::clicked, this, [this] {
-        if (privateHistory->unsaved() && QMessageBox::question(this,"放弃重试保存？",
-            "新对话会清除本机待保存内容。已经提交的记录不能撤回。",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        if (privateHistory->unsaved() && !DesktopStyle::confirm(this,"放弃待保存的回答？",
+            "开始新对话后，不能再重试保存这条回答。已经提交的记录不会删除。",
+            "放弃并新建",DesktopStyle::ActionType::Destructive)) return;
         onClearClicked();
     });
     refreshTranscriptView();

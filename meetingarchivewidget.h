@@ -24,6 +24,7 @@ public:
  void setWorkspaceOnly();
  void refreshRecent();
  bool selectSession(const QString& sessionId);
+ bool prepareClose();
 signals:
  void recentChanged(const QJsonArray& records,const QString& notice);
  void request(const QJsonObject& request);

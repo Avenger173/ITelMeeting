@@ -14,7 +14,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QDateTime>
-#include <QMessageBox>
+#include "desktopstyle.h"
 #include <QDebug>
 #include <QThread>
 #include <QAudioFormat>
@@ -25,7 +25,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QRandomGenerator>
-#include <QInputDialog>
+#include "sharesourcedialog.h"
 #include <QMenu>
 #include <QVBoxLayout>
 #include <QGridLayout>
@@ -39,12 +39,13 @@
 #include <QNetworkProxy>
 #include <QCameraDevice>
 #include <QSettings>
+#include <QScrollArea>
+#include <QStyleHints>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QTextStream>
 #include <QStringConverter>
 #include <QDir>
-#include <QDesktopServices>
 #include <QStatusBar>
 #include <QSizePolicy>
 #include <algorithm>
@@ -557,6 +558,12 @@ void MainWindow::on_startMeetingButton_clicked()
         videoThread = new QThread(this);
         videoThread->setObjectName("videoThread");
         videoWorker->moveToThread(videoThread);
+        connect(videoWorker,&VideoCapture::shareTargetUnavailable,this,[this](quint64 revision) {
+            if (meetingStopped || !localScreenShareOn || revision!=pendingSourceRevision) return;
+            shareUnavailable = true;
+            refreshSelfControlActions();
+            appendRoomEvent("无法采集所选内容，共享已暂停。请在“更多”中重新选择共享内容，或停止共享。");
+        });
         connect(videoWorker, &VideoCapture::captureSourceApplied, this, [this](int mode, quint64 revision) {
             if (meetingStopped || revision != pendingSourceRevision || mode != (localScreenShareOn ? 1 : 0)) return;
             shareSourcePending = false;
@@ -611,7 +618,7 @@ void MainWindow::on_startMeetingButton_clicked()
             camIndex = ui->cameraDevicecomboBox->currentData().toInt();
         }
         if (!videoWorker->open(camIndex)) {
-            QMessageBox::warning(this, "错误", "无法打开摄像头");
+            DesktopStyle::warning(this,"无法打开摄像头","请检查摄像头权限、关闭占用设备的程序，或在“设备”中选择其他摄像头。");
             videoWorker->deleteLater();
             videoWorker = nullptr;
             videoThread->deleteLater();
@@ -965,25 +972,20 @@ void MainWindow::on_stopMeetingButton_clicked()
 // 拍照：优先保存焦点远端画面，其次保存本地画面
 void MainWindow::on_captureImageButton_clicked()
 {
-    const QString filename = QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss") + ".jpg";
+    const QString filename = QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss_zzz") + ".jpg";
 
     QImage remoteImg;
-    if (captureFocusedRemoteImage(&remoteImg)) {
-        if (remoteImg.save(filename, "JPG")) {
-            QMessageBox::information(this, "提示", "已保存照片：" + filename);
-        } else {
-            QMessageBox::warning(this, "错误", "保存照片失败：" + filename);
-        }
+    const bool remote = captureFocusedRemoteImage(&remoteImg);
+    if (!remote && !videoWorker) {
+        showMeetingNotice("请先开启摄像头，或聚焦一位正在发布视频的成员");
         return;
     }
-
-    if (videoWorker) {
-        videoWorker->capturePhoto(filename);
-        QMessageBox::information(this, "提示", "已保存照片：" + filename);
+    const bool saved = remote ? remoteImg.save(filename,"JPG") : videoWorker->capturePhoto(filename);
+    if (!saved) {
+        DesktopStyle::warning(this,"照片未保存","请确认画面可用并检查目录写入权限。\n"+QDir::toNativeSeparators(QDir::currentPath()));
         return;
     }
-
-    QMessageBox::warning(this, "提示", "当前没有可用画面可拍照");
+    showMeetingNotice("照片已保存 · "+filename,QDir::currentPath());
 }
 
 
@@ -1014,7 +1016,7 @@ void MainWindow::startAudioCapture()
         fmt.setSampleFormat(QAudioFormat::Int16);
 
         if (!audioWorker->startCapture(device, false, false, fmt)) {
-            QMessageBox::warning(this, "错误", "音频采集启动失败");
+            DesktopStyle::warning(this,"无法启用麦克风","请检查系统麦克风权限，并在“设备”中确认所选麦克风可用。");
             return;
         }
 
@@ -1083,6 +1085,7 @@ void MainWindow::applyLocalVideoSource()
 
     //不能走QueuedConnection:captureLoop常驻会导致槽不执行
     videoWorker->setTargetFps(targetFps);
+    shareUnavailable = false;
     shareSourcePending = true;
     pendingSourceRevision = videoWorker->setCaptureMode(mode);
     if (mode != 1) {
@@ -1448,7 +1451,7 @@ void MainWindow::chooseAiVirtualBackgroundImage()
 
     const QImage image(filePath);
     if (image.isNull()) {
-        QMessageBox::warning(this, QStringLiteral("错误"), QStringLiteral("无法加载所选图片"));
+        DesktopStyle::warning(this,"无法加载背景图片","请检查文件是否损坏，或改用其他图片。");
         return;
     }
 
@@ -1542,9 +1545,10 @@ void MainWindow::setupWhiteboardUi()
                 appendRoomEvent("仅主持人/联席主持人可清空白板");
                 return;
             }
-            if (QMessageBox::question(this, "清空白板", "将清空所有成员的笔迹，无法撤销。继续吗？",
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes
-                && canClearWhiteboard()) clearWhiteboard(true,selfStream);
+            const auto session = meetingChat->session();
+            if (DesktopStyle::confirm(this,"清空本场白板？","所有成员的笔迹都会被清除，无法撤销。",
+                                      "清空白板",DesktopStyle::ActionType::Destructive)
+                && meetingChat->session()==session && canClearWhiteboard()) clearWhiteboard(true,selfStream);
         });
         whiteboardClearButton->setEnabled(canClearWhiteboard());
     }
@@ -1940,37 +1944,32 @@ void MainWindow::setupLoginUi()
 
     loginOverlay = new QFrame(ui->centralwidget);
     loginOverlay->setObjectName("loginOverlay");
-    loginOverlay->setStyleSheet(
-        "QFrame#loginOverlay{background:rgba(9,12,19,205);}"
-        "QFrame#loginCard{background:#1b2332;border:1px solid #34415a;border-radius:12px;}"
-        "QLabel#loginTitleLabel{color:#f0f4ff;font-size:20px;font-weight:700;}"
-        "QLabel#loginSubTitleLabel{color:#b8c4dc;font-size:13px;}"
-        "QLabel#loginHintLabel{color:#ffd27a;font-size:12px;}"
-        "QLineEdit#loginUserEdit,QLineEdit#loginPasswordEdit,QLineEdit#loginRoomEdit{"
-        "background:#111826;color:#eaf0ff;border:1px solid #3d4e6b;border-radius:6px;padding:7px 10px;min-height:30px;}"
-        "QPushButton#loginLoginButton{background:#2e86de;color:white;border:1px solid #4a9eee;border-radius:6px;padding:7px 14px;font-weight:700;}"
-        "QPushButton#loginRegisterButton{background:#2d3a52;color:#dce7ff;border:1px solid #4a5f84;border-radius:6px;padding:7px 14px;font-weight:700;}"
-        "QPushButton#loginLoginButton:hover{background:#3b92ea;}"
-        "QPushButton#loginRegisterButton:hover{background:#364765;}"
-    );
     loginOverlay->setFrameShape(QFrame::NoFrame);
     loginOverlay->setAttribute(Qt::WA_StyledBackground, true);
 
-    loginCard = new QFrame(loginOverlay);
+    auto* overlayLayout = new QVBoxLayout(loginOverlay);
+    overlayLayout->setContentsMargins(0,0,0,0);
+    auto* viewport = new QScrollArea(loginOverlay);
+    viewport->setWidgetResizable(true);
+    viewport->setAlignment(Qt::AlignCenter);
+    overlayLayout->addWidget(viewport);
+    loginCard = new QFrame;
     loginCard->setObjectName("loginCard");
-    loginCard->setFrameShape(QFrame::StyledPanel);
+    loginCard->setFrameShape(QFrame::NoFrame);
+    loginCard->setMaximumWidth(400);
+    loginCard->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Maximum);
     loginCard->setAttribute(Qt::WA_StyledBackground, true);
 
     auto *cardLayout = new QVBoxLayout(loginCard);
     cardLayout->setContentsMargins(22, 22, 22, 22);
     cardLayout->setSpacing(12);
 
-    auto *titleLabel = new QLabel("欢迎使用 SmartMeet", loginCard);
+    auto *titleLabel = DesktopStyle::label("加入会议","heading",loginCard);
     titleLabel->setObjectName("loginTitleLabel");
-    auto *subTitleLabel = new QLabel("登录后进入会议主界面", loginCard);
+    auto *subTitleLabel = DesktopStyle::label("使用 SmartMeet 账号登录","secondary",loginCard);
     subTitleLabel->setObjectName("loginSubTitleLabel");
 
-    loginHintLabel = new QLabel(loginCard);
+    loginHintLabel = DesktopStyle::label({},"secondary",loginCard);
     loginHintLabel->setObjectName("loginHintLabel");
     loginHintLabel->setWordWrap(true);
     loginHintLabel->setText("请输入账号、密码和房间号");
@@ -1978,23 +1977,25 @@ void MainWindow::setupLoginUi()
     loginUserEdit = new QLineEdit(loginCard);
     loginUserEdit->setObjectName("loginUserEdit");
     loginUserEdit->setPlaceholderText("账号（例如：u1001）");
-    loginUserEdit->setClearButtonEnabled(true);
+    loginUserEdit->setAccessibleName("账号");
+    DesktopStyle::addClearAction(loginUserEdit);
 
     loginPasswordEdit = new QLineEdit(loginCard);
     loginPasswordEdit->setObjectName("loginPasswordEdit");
     loginPasswordEdit->setPlaceholderText("密码");
     loginPasswordEdit->setEchoMode(QLineEdit::Password);
-    loginPasswordEdit->setClearButtonEnabled(true);
+    loginPasswordEdit->setAccessibleName("密码");
+    DesktopStyle::addClearAction(loginPasswordEdit);
 
     loginRoomEdit = new QLineEdit(loginCard);
     loginRoomEdit->setObjectName("loginRoomEdit");
     loginRoomEdit->setPlaceholderText("房间号（6位数字）");
-    loginRoomEdit->setClearButtonEnabled(true);
+    loginRoomEdit->setAccessibleName("会议码");
+    DesktopStyle::addClearAction(loginRoomEdit);
 
     rememberLoginCheck = new QCheckBox("记住账号", loginCard);
     const bool rememberUser = QSettings("SmartMeet", "SmartMeet").value("auth/remember_user", true).toBool();
     rememberLoginCheck->setChecked(rememberUser);
-    rememberLoginCheck->setStyleSheet("QCheckBox{color:#c8d5ee;}");
 
     if (loginUser.isEmpty()) {
         loginUser = QString("u%1").arg(QRandomGenerator::global()->bounded(1000, 9999));
@@ -2007,10 +2008,8 @@ void MainWindow::setupLoginUi()
 
     auto *buttonRow = new QHBoxLayout();
     buttonRow->setSpacing(10);
-    loginLoginButton = new QPushButton("登录并进入", loginCard);
-    loginLoginButton->setObjectName("loginLoginButton");
-    loginRegisterButton = new QPushButton("注册并进入", loginCard);
-    loginRegisterButton->setObjectName("loginRegisterButton");
+    loginLoginButton = DesktopStyle::button("登录并进入","loginLoginButton","primary",loginCard);
+    loginRegisterButton = DesktopStyle::button("注册并进入","loginRegisterButton","outline",loginCard);
     buttonRow->addWidget(loginLoginButton);
     buttonRow->addWidget(loginRegisterButton);
 
@@ -2022,6 +2021,7 @@ void MainWindow::setupLoginUi()
     cardLayout->addWidget(loginRoomEdit);
     cardLayout->addWidget(rememberLoginCheck);
     cardLayout->addLayout(buttonRow);
+    viewport->setWidget(loginCard);
 
     connect(loginLoginButton, &QPushButton::clicked, this, [this]() {
         triggerLoginAction(false);
@@ -2042,6 +2042,9 @@ void MainWindow::setupLoginUi()
         saveLoginPrefs();
     });
 
+    const auto refresh = [this]{ DesktopStyle::apply(loginOverlay); };
+    refresh();
+    connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,loginOverlay,refresh);
     syncLoginOverlayGeometry();
     loginOverlay->hide();
 }
@@ -2052,16 +2055,6 @@ void MainWindow::syncLoginOverlayGeometry()
     if (!ui || !ui->centralwidget || !loginOverlay || !loginCard) return;
 
     loginOverlay->setGeometry(ui->centralwidget->rect());
-
-    const int overlayW = loginOverlay->width();
-    const int overlayH = loginOverlay->height();
-    const int cardW = qBound(340, overlayW - 40, 460);
-    loginCard->setFixedWidth(cardW);
-    loginCard->adjustSize();
-
-    const int x = (overlayW - loginCard->width()) / 2;
-    const int y = qMax(20, (overlayH - loginCard->height()) / 2);
-    loginCard->move(x, y);
 
     loginOverlay->raise();
 }
@@ -2236,12 +2229,12 @@ void MainWindow::on_startRecordButton_clicked()
     QString directoryError;
     const QString directory = AppPaths::recordingsDirectory(&directoryError);
     if (directory.isEmpty()) {
-        QMessageBox::warning(this, "录制目录配置", directoryError);
+        DesktopStyle::warning(this,"录制目录不可用",directoryError);
         return;
     }
     QSettings prefs("SmartMeet", "SmartMeet");
     if (!QDir().mkpath(directory)) {
-        QMessageBox::warning(this, "录制目录不可用", QString("无法创建录制目录，请检查磁盘和写入权限，或修改 smartmeet.ini 的 recording/directory。\n%1")
+        DesktopStyle::warning(this,"无法创建录制目录",QString("请检查磁盘空间和写入权限。\n%1")
             .arg(QDir::toNativeSeparators(directory)));
         return;
     }
@@ -2259,12 +2252,12 @@ void MainWindow::on_startRecordButton_clicked()
 
     const QFileInfo selected(dialog.selectedFiles().first());
     if (selected.suffix().compare("mp4", Qt::CaseInsensitive) != 0) {
-        QMessageBox::warning(this, "文件格式", "请使用 .mp4 扩展名保存会议录制。");
+        DesktopStyle::warning(this,"录制需要 MP4 格式","请重新选择保存位置，文件名以 .mp4 结尾。");
         return;
     }
     const QString filename = selected.absoluteFilePath();
     if (!QDir().mkpath(selected.absolutePath())) {
-        QMessageBox::warning(this, "录制失败", "无法创建所选录制目录，请选择可写入的位置。");
+        DesktopStyle::warning(this,"无法创建录制目录","请重新录制，并选择可写入的位置。");
         return;
     }
 
@@ -2274,7 +2267,7 @@ void MainWindow::on_startRecordButton_clicked()
     recordingFilePath.clear();
     const int W = 640, H = 480, FPS = 30, SR = 44100;
     if (!recorder->openAV(filename, W, H, FPS, SR)) {
-        QMessageBox::warning(this, "录制失败", QString("无法开始录制，请检查保存位置和编码器。\n%1")
+        DesktopStyle::warning(this,"无法开始录制",QString("请检查保存位置和编码器。\n%1")
             .arg(QDir::toNativeSeparators(filename)));
         return;
     }
@@ -2330,7 +2323,7 @@ void MainWindow::sendArchiveRequest(const QJsonObject& request)
     if(archiveConnectionReady()&&signalSocket)signalSocket->sendTextMessage(QJsonDocument(request).toJson(QJsonDocument::Compact));
 }
 
-void MainWindow::finishRecording(bool showSavedDialog)
+void MainWindow::finishRecording(bool notifySaved)
 {
     camRecording = false;
     isRecording = false;
@@ -2343,20 +2336,8 @@ void MainWindow::finishRecording(bool showSavedDialog)
     emit recordingArchived(recordingArchiveUser,recordingArchiveSession,filename);
     recordingArchiveUser.clear();recordingArchiveSession.clear();
     appendRoomEvent(QString("录制已保存：%1").arg(QDir::toNativeSeparators(filename)));
-    if (!showSavedDialog || shuttingDown) return;
-
-    QMessageBox message(QMessageBox::Information, "录制已保存",
-                        QString("文件位置：\n%1").arg(QDir::toNativeSeparators(filename)),
-                        QMessageBox::NoButton, this);
-    message.setTextFormat(Qt::PlainText);
-    auto *openFolder = message.addButton("打开所在文件夹", QMessageBox::ActionRole);
-    message.addButton(QMessageBox::Close);
-    message.exec();
-    if (message.clickedButton() == openFolder) {
-        const QString directory = QFileInfo(filename).absolutePath();
-        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(directory)))
-            QMessageBox::warning(this, "打开文件夹失败", QDir::toNativeSeparators(directory));
-    }
+    if (notifySaved && !shuttingDown)
+        showMeetingNotice("录制已保存 · "+QFileInfo(filename).fileName(),QFileInfo(filename).absolutePath());
 }
 
 
@@ -2561,7 +2542,7 @@ void MainWindow::updateMeetingStatsUi()
 void MainWindow::exportRecentMeetingLogs()
 {
     if (recentEventLogs.isEmpty()) {
-        QMessageBox::information(this, "提示", "当前没有可导出的会议日志");
+        showMeetingNotice("当前没有可导出的会议日志");
         return;
     }
 
@@ -2574,7 +2555,7 @@ void MainWindow::exportRecentMeetingLogs()
 
     QFile f(filePath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::warning(this, "导出失败", QString("无法写入文件：%1").arg(filePath));
+        DesktopStyle::warning(this,"日志未导出","请选择有写入权限的位置。\n"+QDir::toNativeSeparators(filePath));
         return;
     }
 
@@ -2587,9 +2568,14 @@ void MainWindow::exportRecentMeetingLogs()
     for (const QString &line : recentEventLogs) {
         out << line << '\n';
     }
+    out.flush();
     f.close();
-
+    if (out.status()!=QTextStream::Ok || f.error()!=QFile::NoError) {
+        DesktopStyle::warning(this,"日志写入失败","请检查磁盘剩余空间，重新导出日志。");
+        return;
+    }
     appendRoomEvent(QString("会中日志已导出：%1").arg(filePath));
+    showMeetingNotice("日志已导出 · "+QFileInfo(filePath).fileName(),QFileInfo(filePath).absolutePath());
 }
 
 // 重置信令重连计数和计时器状态
@@ -2932,18 +2918,17 @@ void MainWindow::setupBottomMenus()//聊天面板入口
         stopSharedRecorderAction->setObjectName("stopSharedRecorderAction");
         connect(startSharedRecorderAction,&QAction::triggered,this,[this]{
             if (!memberStates.contains(selfStream) || !memberStates.value(selfStream).host || !sharedRecorder) return;
-            QMessageBox prompt(QMessageBox::Question,QStringLiteral("开启共享转写"),
-                QStringLiteral("请先告知参会成员。开启后，语音服务将识别本场公开音轨，转写文字和可检测的缺口会保存到会议数据库，获授权的本场成员（含迟到者）可以查阅。\n转写服务不保存原始音频，识别可能有误；停止时未提交的片段可能丢失。"),
-                QMessageBox::Yes|QMessageBox::No,this);
-            prompt.button(QMessageBox::Yes)->setText(QStringLiteral("确认开启"));
-            prompt.button(QMessageBox::No)->setText(QStringLiteral("取消"));
-            prompt.setDefaultButton(QMessageBox::No);
-            if (prompt.exec() == QMessageBox::Yes) sharedRecorder->start();
+            const auto session = meetingChat->session();
+            if (!DesktopStyle::confirm(this,"开启共享转写？",
+                "请先告知参会成员。语音服务将识别本场公开音轨，转写文字和可检测的缺口会存入会议数据库。获授权的本场成员（含迟到者）可查阅。\n\n"
+                "转写服务不保存原始音频。识别可能有误，停止时尚未提交的片段可能丢失。","确认开启")) return;
+            if (meetingChat->session()==session && !meetingStopped && memberStates.value(selfStream).host && sharedRecorder)
+                sharedRecorder->start();
         });
         connect(stopSharedRecorderAction,&QAction::triggered,this,[this]{ if (sharedRecorder) sharedRecorder->stop(); });
         moreMenu->addSeparator();
 
-        auto *pickShareSourceAction=moreMenu->addAction("选择共享源...");
+        auto *pickShareSourceAction=moreMenu->addAction("选择共享内容…");
         connect(pickShareSourceAction, &QAction::triggered, this, [this] { chooseShareSource(); });
 
         selfShareToggleAction=moreMenu->addAction(localScreenShareOn?"停止屏幕共享":"开始屏幕共享");
@@ -3037,12 +3022,15 @@ void MainWindow::setupBottomMenus()//聊天面板入口
             setAudioDenoiseMode(QStringLiteral("strong"));
         });
 
+        moreMenu->addSeparator();
         moreMenu->addAction("协作白板", this, [this] { openPanel(ui->whiteboardTab); });
-        moreMenu->addAction("聊天面板", this, [this] { openPanel(ui->chatTab); });
-        moreMenu->addAction("参会成员", this, [this] { openPanel(ui->memberTab); });
         moreMenu->addAction("查看转写", this, [this] { openPanel(transcriptLog->parentWidget()); });
-        moreMenu->addAction("连接详情", this, [this] { openPanel(ui->eventTab); });
-        auto *exportLogs = moreMenu->addAction("导出最近日志");
+        auto* panels = moreMenu->addMenu("更多面板");
+        panels->addAction("聊天", this, [this] { openPanel(ui->chatTab); });
+        panels->addAction("参会成员", this, [this] { openPanel(ui->memberTab); });
+        panels->addAction("连接详情", this, [this] { openPanel(ui->eventTab); });
+        panels->addSeparator();
+        auto *exportLogs = panels->addAction("导出最近日志…");
         connect(exportLogs, &QAction::triggered, this, [this]() {
             exportRecentMeetingLogs();
         });
@@ -3564,26 +3552,29 @@ bool MainWindow::chooseShareSource(bool starting)
         showMeetingNotice("没有可共享的屏幕或窗口");
         return false;
     }
-    QInputDialog dialog(this);
-    dialog.setWindowTitle("选择共享源");
-    dialog.setLabelText(starting ? "以下屏幕或窗口将对所有参会成员可见：" : "选择要共享的屏幕或窗口：");
-    QStringList labels;
-    int current = 0;
-    for (const auto& source : candidates) {
+    int current = -1;
+    for (int index=0;index<candidates.size();++index) {
+        const auto& source = candidates.at(index);
         if (source.isWindow ? shareWindowId == source.windowId
-                            : !shareWindowId && shareScreenIndex == source.screenIndex) current = labels.size();
-        labels << QString("%1. %2").arg(labels.size()+1).arg(source.label);
+                            : !shareWindowId && shareScreenIndex == source.screenIndex) current = index;
     }
-    dialog.setComboBoxItems(labels);
-    dialog.setComboBoxEditable(false);
-    dialog.setTextValue(labels.at(current));
-    dialog.setOkButtonText(starting ? "开始共享" : "确定");
-    dialog.setCancelButtonText("取消");
+    const bool switching = localScreenShareOn;
+    using Mode = ShareSourceDialog::Mode;
+    ShareSourceDialog dialog(candidates,current,starting ? Mode::Start : switching ? Mode::Switch : Mode::Choose,this);
     const auto session = meetingChat->session();
-    if (dialog.exec() != QDialog::Accepted || meetingChat->session() != session || meetingStopped) return false;
-    const int index = labels.indexOf(dialog.textValue());
+    if (dialog.exec() != QDialog::Accepted || meetingChat->session() != session || meetingStopped
+        || switching!=localScreenShareOn) return false;
+    const int index = dialog.selectedIndex();
     if (index < 0) return false;
     const auto& selected = candidates.at(index);
+    const auto available = buildShareSourceCandidates();
+    if (std::none_of(available.cbegin(),available.cend(),[&selected](const auto& source) {
+        return source.isWindow==selected.isWindow && (source.isWindow ? source.windowId==selected.windowId
+            : source.screenIndex==selected.screenIndex && source.screenName==selected.screenName);
+    })) {
+        showMeetingNotice("所选内容已不可用，请重新选择屏幕或窗口");
+        return false;
+    }
     shareWindowId = selected.windowId;
     shareScreenIndex = selected.screenIndex;
     shareSourceName = selected.label;
@@ -3593,7 +3584,7 @@ bool MainWindow::chooseShareSource(bool starting)
 }
 
 // 构建可共享的屏幕/窗口候选列表
-QVector<MainWindow::ShareSourceCandidate> MainWindow::buildShareSourceCandidates() const
+QVector<ShareSourceCandidate> MainWindow::buildShareSourceCandidates() const
 {
     QVector<ShareSourceCandidate> out;
 
@@ -3603,7 +3594,8 @@ QVector<MainWindow::ShareSourceCandidate> MainWindow::buildShareSourceCandidates
         c.isWindow=false;
         c.screenIndex=i;
         c.windowId=0;
-        c.label=QString("屏幕%1 (%2x%3) ").arg(i+1).arg(screens[i]->size().width()).arg(screens[i]->size().height());
+        c.screenName=screens[i]->name();
+        c.label=QString("屏幕 %1 · %2 × %3").arg(i+1).arg(screens[i]->size().width()).arg(screens[i]->size().height());
         out.push_back(c);
     }
 
@@ -4193,6 +4185,8 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
     const bool selfIsCoHost = selfState.cohost;
 
     QMenu menu(this);
+    DesktopStyle::styleMenu(&menu);
+    const auto session = meetingChat->session();
     QAction *picked = nullptr;
 
     if (targetStream == selfStream) {
@@ -4217,7 +4211,7 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
         picked = menu.exec(roomUserList->viewport()->mapToGlobal(pos));
         if (!picked) return;
 
-        if (!selfIsHost) return;
+        if (!selfIsHost || meetingChat->session()!=session || !memberStates.value(selfStream).host) return;
 
         auto sendToAll = [this](const QString &action, const QString &eventText) {
             int sent = 0;
@@ -4259,7 +4253,6 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
     QAction *muteVideo = menu.addAction("关闭该成员摄像头");
     QAction *unmuteVideo = menu.addAction("开启该成员摄像头");
     menu.addSeparator();
-    QAction *kick = menu.addAction("踢出该成员");
 
     QAction *setCoHost = nullptr;
     QAction *unsetCoHost = nullptr;
@@ -4273,7 +4266,7 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
             unsetCoHost = menu.addAction("取消联席主持人");
         }
         if (!targetState.host) {
-            transferHost = menu.addAction("转移主持人给该成员");
+            transferHost = menu.addAction("转移主持权…");
         }
         if(targetState.share){
             menu.addSeparator();
@@ -4281,8 +4274,16 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
         }
     }
 
+    menu.addSeparator();
+    QAction *kick = menu.addAction("移出会议…");
+    const auto canManageMember = [this,&session,&targetStream,&targetState] {
+        const auto self = memberStates.value(selfStream);
+        const auto member = memberStates.value(targetStream);
+        return !meetingStopped && meetingChat->session()==session && memberStates.contains(targetStream)
+            && member.user==targetState.user && !member.host && (self.host || self.cohost);
+    };
     picked = menu.exec(roomUserList->viewport()->mapToGlobal(pos));
-    if (!picked) return;
+    if (!picked || !canManageMember()) return;
 
     if (picked == muteAudio) {
         sendSignalCmd(targetStream, "mute_audio");
@@ -4297,10 +4298,10 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
         sendSignalCmd(targetStream, "unmute_video");
         appendRoomEvent(QString("已对 %1 发送开启摄像头").arg(targetStream));
     } else if (picked == kick) {
-        if (QMessageBox::question(this, "移出成员", QString("确认将 %1 移出本场会议？").arg(targetState.user),
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        if (!DesktopStyle::confirm(this,"移出成员？",QString("%1 将离开本场会议，其他成员不受影响。").arg(targetState.user),
+                                   "移出成员",DesktopStyle::ActionType::Destructive) || !canManageMember()) return;
         sendSignalCmd(targetStream, "kick");
-        appendRoomEvent(QString("已踢出 %1").arg(targetStream));
+        appendRoomEvent(QString("已请求移出 %1").arg(targetState.user));
     } else if (picked == setCoHost) {
         sendSignalCmd(targetStream, "set_cohost");
         appendRoomEvent(QString("已邀请 %1 为联席主持人").arg(targetStream));
@@ -4308,13 +4309,10 @@ void MainWindow::onRoomListContextMenu(const QPoint &pos)
         sendSignalCmd(targetStream, "unset_cohost");
         appendRoomEvent(QString("已取消 %1 的联席主持人身份").arg(targetStream));
     } else if (picked == transferHost) {
-        const auto ret = QMessageBox::question(
-            this, "转移主持人",
-            QString("确认将主持权转移给 %1？").arg(targetState.user), QMessageBox::Yes | QMessageBox::No, QMessageBox::No
-        );
-        if (ret == QMessageBox::Yes) {
+        if (DesktopStyle::confirm(this,"转移主持权？",QString("%1 将成为本场主持人，你将不再拥有主持人权限。").arg(targetState.user),
+                                  "转移主持权") && canManageMember() && memberStates.value(selfStream).host) {
             sendSignalCmd(targetStream, "set_host");
-            appendRoomEvent(QString("已将主持人转移给 %1").arg(targetStream));
+            appendRoomEvent(QString("已请求将主持权转移给 %1").arg(targetState.user));
         }
     }else if(picked==stopShare){
         sendSignalCmd(targetStream,"stop_share");

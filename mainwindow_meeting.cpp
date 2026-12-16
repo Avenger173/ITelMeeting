@@ -6,12 +6,16 @@
 #include <QAbstractTextDocumentLayout>
 #include <QActionGroup>
 #include <QApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QHBoxLayout>
 #include <QMenu>
 #include <QScreen>
 #include <QScopedValueRollback>
 #include <QShortcut>
 #include <QStyleHints>
 #include <QTabBar>
+#include <QTextDocument>
 #include <algorithm>
 
 namespace {
@@ -169,6 +173,7 @@ void MainWindow::setupMeetingSurface()
     more->addSeparator();
     more->addAction("拍照", this, &MainWindow::on_captureImageButton_clicked);
     recordAction = more->addAction("本机录制", this, &MainWindow::on_startRecordButton_clicked);
+    more->addSeparator();
     more->addAction("复制会议邀请", ui->meetingCopyButton, &QToolButton::click);
     more->addAction("会议记录", this, &MainWindow::showArchiveRequested);
     more->addAction("返回工作台", this, &MainWindow::homeRequested);
@@ -184,16 +189,33 @@ void MainWindow::setupMeetingSurface()
     }
     ui->startMeetingButton->setMinimumHeight(44);
     ui->startReceiveButton->setMinimumHeight(44);
-    meetingNotice = new QLabel(ui->centralwidget);
+    meetingNotice = new QFrame(ui->centralwidget);
     meetingNotice->setObjectName("meetingNotice");
-    meetingNotice->setAlignment(Qt::AlignCenter);
-    meetingNotice->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    meetingNotice->setTextFormat(Qt::PlainText);
+    auto* noticeRow = new QHBoxLayout(meetingNotice);
+    noticeRow->setContentsMargins(12,2,6,2);
+    noticeRow->setSpacing(6);
+    noticeText = new QLabel(meetingNotice);
+    noticeText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    noticeText->setTextFormat(Qt::PlainText);
+    noticeFolder = DesktopStyle::button("打开文件夹","noticeFolder","link",meetingNotice);
+    auto* dismiss = DesktopStyle::button({},"dismissNotice","icon",meetingNotice);
+    dismiss->setAccessibleName("关闭提示");
+    dismiss->setToolTip("关闭提示");
+    setIcon(dismiss,Symbol::Clear);
+    noticeRow->addWidget(noticeText,1);
+    noticeRow->addWidget(noticeFolder);
+    noticeRow->addWidget(dismiss);
+    connect(dismiss,&QPushButton::clicked,meetingNotice,&QWidget::hide);
+    connect(noticeFolder,&QPushButton::clicked,this,[this] {
+        if (noticeDirectory.isEmpty()) return;
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(noticeDirectory)))
+            DesktopStyle::warning(this,"无法打开文件夹","请检查目录是否存在，或手动打开：\n"+QDir::toNativeSeparators(noticeDirectory));
+    });
     meetingNotice->hide();
     ui->mainVerticalLayout->insertWidget(1, meetingNotice);
     noticeTimer = new QTimer(this);
     noticeTimer->setSingleShot(true);
-    connect(noticeTimer, &QTimer::timeout, meetingNotice, &QLabel::hide);
+    connect(noticeTimer, &QTimer::timeout, meetingNotice, &QWidget::hide);
     surfaceReady = true;
     applyMeetingStyle();
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &MainWindow::applyMeetingStyle);
@@ -249,7 +271,16 @@ void MainWindow::applyMeetingStyle()
     )").arg(bodySize()).arg(bodySize()+2);
     for (auto* strip : {ui->topBarFrame,ui->bottomControlFrame,ui->focusBarFrame}) strip->setStyleSheet(bar);
     ui->remoteStageFrame->setStyleSheet("QFrame#remoteStageFrame { background:#13181D; border:0; }");
-    meetingNotice->setStyleSheet("background:#33424B;color:#F1F5F6;padding:5px;");
+    for (auto* menu : {ui->deviceMenuButton->menu(), ui->beautyMenuButton->menu(), ui->moreMenuButton->menu()})
+        DesktopStyle::styleMenu(menu);
+    meetingNotice->setStyleSheet(QStringLiteral(R"(
+        QFrame#meetingNotice { background:#263840; }
+        QLabel, QPushButton { color:#F1F5F6; font-size:%1px; }
+        QPushButton { background:transparent; border:2px solid transparent; border-radius:8px; }
+        QPushButton#noticeFolder { padding:0 8px; color:#A0F8E9; }
+        QPushButton:hover { background:#344D52; }
+        QPushButton:focus { border-color:#F1F5F6; }
+    )").arg(bodySize()));
     setIcon(ui->backHomeButton, Symbol::Home);
     setIcon(ui->meetingCopyButton, Symbol::Copy);
     setIcon(ui->meetingArchiveButton, Symbol::History);
@@ -276,13 +307,23 @@ void MainWindow::updateChatComposer()
     chatInputEdit->setFixedHeight(qBound(line*2+8, text, line*5+8)+14);
 }
 
-void MainWindow::showMeetingNotice(const QString& text)
+void MainWindow::showMeetingNotice(const QString& text, const QString& folder)
 {
     if (!meetingNotice || !isVisible() || meetingStopped) return;
-    meetingNotice->setText(meetingNotice->fontMetrics().elidedText(text, Qt::ElideRight, ui->centralwidget->width()-24));
-    meetingNotice->setToolTip(text);
+    noticeDirectory = folder;
+    noticeFolder->setVisible(!folder.isEmpty());
+    noticeText->setAccessibleName(text);
+    noticeText->setToolTip(Qt::convertFromPlainText(text));
     meetingNotice->show();
-    noticeTimer->start(5000);
+    updateNoticeText();
+    noticeTimer->start(folder.isEmpty() ? 5000 : 12000);
+}
+
+void MainWindow::updateNoticeText()
+{
+    if (!meetingNotice->isVisible()) return;
+    const int available = ui->centralwidget->width()-72-(noticeFolder->isVisible() ? noticeFolder->sizeHint().width()+6 : 0);
+    noticeText->setText(noticeText->fontMetrics().elidedText(noticeText->accessibleName(),Qt::ElideRight,qMax(0,available)));
 }
 
 bool MainWindow::isCompactMeetingLayout() const { return ui->centralwidget->width() < 880; }
@@ -301,8 +342,8 @@ void MainWindow::updateMeetingHeaderUi()
     ui->signalBadgeLabel->setVisible(!minimal || !signalConnected || !isPublishing);
     ui->recordBadgeLabel->setVisible(isRecording);
     ui->shareBadgeLabel->setVisible(localScreenShareOn);
-    ui->shareBadgeLabel->setText(shareSourcePending ? "切换中" : "共享中");
-    ui->shareBadgeLabel->setToolTip(shareSourceName);
+    ui->shareBadgeLabel->setText(shareUnavailable ? "共享暂停" : shareSourcePending ? "切换中" : "共享中");
+    ui->shareBadgeLabel->setToolTip(shareUnavailable ? "请在“更多”中重新选择共享内容" : Qt::convertFromPlainText(shareSourceName));
     ui->transcriptBadgeLabel->setVisible(sharedRecorderState != "off");
     ui->transcriptBadgeLabel->setText(sharedRecorderState == "receiving" ? "转写中" : "准备转写");
     ui->transcriptBadgeLabel->setToolTip("本场成员可查阅已保存的转写，识别可能有误");
@@ -336,7 +377,7 @@ void MainWindow::updatePrimaryActionTexts()
     ui->cameraButton->setEnabled(selfCamToggleAction->isEnabled());
     ui->shareButton->setEnabled(selfShareToggleAction->isEnabled());
     ui->microphoneButton->setText(localAudioOn ? "静音" : "取消静音");
-    ui->cameraButton->setText(sharing ? "共享中" : localVideoOn ? "关视频" : "开视频");
+    ui->cameraButton->setText(sharing ? (shareUnavailable ? "已暂停" : "共享中") : localVideoOn ? "关视频" : "开视频");
     ui->shareButton->setText(sharing ? "停止共享" : "共享");
     ui->startRecordButton->setText(isRecording ? "停止录制" : "录制");
     ui->startRecordButton->setToolTip(isRecording ? "停止并保存本机录制" : "录制本机音视频；仅观看时需先聚焦一位成员");
@@ -360,6 +401,7 @@ void MainWindow::updatePrimaryActionTexts()
         button->setAccessibleName(button->text());
     }
     updateMeetingHeaderUi();
+    updateNoticeText();
     placePreview();
 }
 

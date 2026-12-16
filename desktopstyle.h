@@ -6,6 +6,7 @@
 class QWidget;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPushButton;
 
 namespace DesktopStyle {
@@ -22,6 +23,11 @@ struct Colors {
 Colors colors();
 int bodySize();
 void apply(QWidget* root);
+void styleMenu(QMenu* menu);
+enum class ActionType { Normal, Destructive };
+bool confirm(QWidget* owner, const QString& title, const QString& detail, const QString& action,
+             ActionType type = ActionType::Normal);
+void warning(QWidget* owner, const QString& title, const QString& detail);
 void setupReadingPane(QWidget* root, const QSize& preferred = {});
 void addClearAction(QLineEdit* field);
 QIcon icon(Symbol symbol, const QColor& color);
