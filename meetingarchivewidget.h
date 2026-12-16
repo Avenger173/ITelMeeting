@@ -29,6 +29,9 @@ signals:
  void request(const QJsonObject& request);
  void loginRequested();
 private:
+ void resizeEvent(QResizeEvent* event) override;
+ void updateLayout();
+ void updateActions();
  void send(QJsonObject request);
  void track(QJsonObject request,const QString& section);
  void list(bool more=false);
@@ -41,6 +44,9 @@ private:
  QLineEdit *username=nullptr,*password=nullptr;
  QLabel *status=nullptr,*server=nullptr;
  QPushButton *login=nullptr,*next=nullptr,*moreRecords=nullptr,*documents=nullptr;
+ QWidget *listPane=nullptr,*detailPane=nullptr;
+ QLabel *emptyState=nullptr,*selectionLabel=nullptr;
+ QPushButton *back=nullptr,*attach=nullptr,*refreshSection=nullptr;
  QListWidget* meetings=nullptr;
  QTabWidget* tabs=nullptr;
  QList<QTextBrowser*> views;
@@ -50,9 +56,10 @@ private:
  QJsonArray records;
  QString user,url,summaryRequest,privateThread;
  QString listBoundary;
- QString privateHtml;
+ QString sectionHtml;
  qint64 listBefore=0,after=0,beforePrivate=0;
  bool external=false,connected=false,canEdit=false;
- bool documentsReady=false,openWhenReady=false;
+ bool documentsReady=false;
  bool workspaceOnly=false;
+ bool showDetail=false;
 };

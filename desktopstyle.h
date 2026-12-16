@@ -22,6 +22,7 @@ struct Colors {
 Colors colors();
 int bodySize();
 void apply(QWidget* root);
+void setupReadingPane(QWidget* root, const QSize& preferred = {});
 void addClearAction(QLineEdit* field);
 QIcon icon(Symbol symbol, const QColor& color);
 QLabel* label(const QString& text, const char* role, QWidget* parent);

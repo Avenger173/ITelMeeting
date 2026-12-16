@@ -79,6 +79,8 @@ private:
     QString currentPendingSpeaker() const;
     void rememberTurn(const QString &role, const QString &content);
     void updateUiState();
+    void resizePrompt();
+    void restorePrompt(const QString& text);
     bool submitPrompt(const QString &prompt);
     bool postPrompt(const QString& prompt, const QString& token);
     void cancelCurrent();
@@ -95,6 +97,7 @@ private:
     int timeoutMs = 600000;
     bool requestInFlight = false;
     QElapsedTimer requestElapsed;
+    bool composing = false;
     int historyMessageLimit = 8;
 
     QString activeProfile;

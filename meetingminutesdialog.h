@@ -29,6 +29,7 @@ private:
     void save();
     void startDraft();
     void updateControls();
+    void markEdited();
     void apply(const QJsonObject& record);
     void setDocument(const QJsonObject& document);
     QJsonObject document() const;
@@ -36,6 +37,9 @@ private:
     bool discardChanges();
     QString exportText(bool markdown) const;
     QLabel* status = nullptr;
+    QLabel* revisionLabel = nullptr;
+    QLabel* countLabel = nullptr;
+    bool conflict = false;
     QLabel* provenance = nullptr;
     QLineEdit* title = nullptr;
     QList<QPlainTextEdit*> sections;

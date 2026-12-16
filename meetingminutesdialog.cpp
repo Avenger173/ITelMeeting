@@ -1,4 +1,5 @@
 #include "meetingminutesdialog.h"
+#include "desktopstyle.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
@@ -23,27 +24,23 @@ static const QStringList minutesTitles{QStringLiteral("研究进展"),QStringLit
 MeetingMinutesDialog::MeetingMinutesDialog(QWidget* parent) : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("会议纪要 · 人工整理"));
-    resize(960,720);
-    setMinimumSize(740,560);
-    setStyleSheet(QStringLiteral("QDialog { background:#0b1220; } QLabel { color:#d8e1ef; } QLineEdit,QPlainTextEdit { color:#edf2fb; background:#111a2b; border:1px solid #395178; border-radius:6px; padding:10px; selection-background-color:#375a9e; } QTabWidget::pane { border:1px solid #395178; } QTabBar::tab { color:#c6d5ed; background:#16233a; padding:10px 16px; } QTabBar::tab:selected { background:#304d7b; color:white; } QPushButton { color:#edf2fb; background:#16233a; border:1px solid #395178; border-radius:7px; min-height:34px; padding:0 12px; } QPushButton:disabled { color:#72829d; } QScrollBar:vertical { background:#0c1320; width:12px; } QScrollBar::handle:vertical { background:#6e86ad; min-height:30px; }"));
     auto* layout = new QVBoxLayout(this);
-    auto* hint = new QLabel(QStringLiteral("共享纪要由主持人/联席人工整理，本场成员可阅读及导出。起草不再次调用模型；人工内容不代表自动核实或正式审批。"),this);
-    hint->setWordWrap(true);
-    layout->addWidget(hint);
+    layout->setContentsMargins(16,12,16,14);
+    layout->setSpacing(8);
     auto* actions = new QHBoxLayout;
-    refreshButton = new QPushButton(QStringLiteral("刷新共享版本"),this);
-    draftButton = new QPushButton(QStringLiteral("从所选摘要起草"),this);
-    saveButton = new QPushButton(QStringLiteral("保存共享纪要"),this);
-    exportButton = new QPushButton(QStringLiteral("导出…"),this);
-    refreshButton->setObjectName("minutesRefreshButton");
-    draftButton->setObjectName("minutesDraftButton");
-    saveButton->setObjectName("minutesSaveButton");
-    exportButton->setObjectName("minutesExportButton");
-    for (auto* button : {refreshButton,draftButton,saveButton,exportButton}) actions->addWidget(button);
-    actions->addStretch();
+    actions->addWidget(DesktopStyle::label("会议纪要","heading",this),1);
+    refreshButton = DesktopStyle::button("刷新版本","minutesRefreshButton","link",this);
+    draftButton = DesktopStyle::button("从总结起草","minutesDraftButton","outline",this);
+    draftButton->setToolTip("用选中的共享总结建立本地草稿，不调用模型");
+    actions->addWidget(refreshButton);
+    actions->addWidget(draftButton);
     layout->addLayout(actions);
+    revisionLabel = DesktopStyle::label("","field",this);
+    revisionLabel->setObjectName("minutesRevision");
+    layout->addWidget(revisionLabel);
     title = new QLineEdit(this);
     title->setObjectName("minutesTitle");
+    title->setAccessibleName("纪要标题");
     title->setMaxLength(240);
     title->setPlaceholderText(QStringLiteral("纪要标题（最多 120 字）"));
     layout->addWidget(title);
@@ -51,23 +48,30 @@ MeetingMinutesDialog::MeetingMinutesDialog(QWidget* parent) : QDialog(parent)
     for (int index = 0; index < minutesKeys.size(); ++index) {
         auto* edit = new QPlainTextEdit(tabs);
         edit->setObjectName("minutes_"+minutesKeys[index]);
-        edit->setPlaceholderText(index == 3 ? QStringLiteral("请人工补充具体任务、负责人和期限；未明确的信息不要猜测。") : QStringLiteral("可人工修改；每组最多 4000 字。没有明确内容可留空。"));
+        edit->setAccessibleName(minutesTitles[index]);
+        edit->setTabChangesFocus(true);
         sections.append(edit);
         tabs->addTab(edit,minutesTitles[index]);
-        connect(edit,&QPlainTextEdit::textChanged,this,[this]{ if (!populating) { dirty = true; updateControls(); } });
+        connect(edit,&QPlainTextEdit::textChanged,this,&MeetingMinutesDialog::markEdited);
     }
     layout->addWidget(tabs,1);
-    provenance = new QLabel(this);
+    provenance = DesktopStyle::label("","hint",this);
     provenance->setObjectName("minutesProvenance");
-    provenance->setWordWrap(true);
-    provenance->setTextFormat(Qt::PlainText);
     layout->addWidget(provenance);
-    status = new QLabel(QStringLiteral("读取本场最新纪要后，可选择摘要起草；刷新与保存不调用模型。"),this);
+    status = DesktopStyle::label("读取共享版本后可核对内容。","secondary",this);
     status->setObjectName("minutesStatus");
-    status->setWordWrap(true);
-    status->setTextFormat(Qt::PlainText);
     layout->addWidget(status);
-    connect(title,&QLineEdit::textChanged,this,[this]{ if (!populating) { dirty = true; updateControls(); } });
+    auto* bottom = new QHBoxLayout;
+    countLabel = DesktopStyle::label("","hint",this);
+    bottom->addWidget(countLabel,1);
+    exportButton = DesktopStyle::button("导出…","minutesExportButton","outline",this);
+    saveButton = DesktopStyle::button("保存共享纪要","minutesSaveButton","primary",this);
+    bottom->addWidget(exportButton);
+    bottom->addWidget(saveButton);
+    layout->addLayout(bottom);
+    DesktopStyle::setupReadingPane(this,QSize(820,610));
+    connect(tabs,&QTabWidget::currentChanged,this,[this]{updateControls();});
+    connect(title,&QLineEdit::textChanged,this,&MeetingMinutesDialog::markEdited);
     connect(refreshButton,&QPushButton::clicked,this,&MeetingMinutesDialog::refresh);
     connect(draftButton,&QPushButton::clicked,this,&MeetingMinutesDialog::startDraft);
     connect(saveButton,&QPushButton::clicked,this,&MeetingMinutesDialog::save);
@@ -93,7 +97,7 @@ void MeetingMinutesDialog::setContext(bool available,const QString& nextRoom,con
     if (changed) {
         activeRequest.clear(); pendingSave = {}; saved = {}; source = {}; candidate = {};
         revision = remoteRevision = 0;
-        initialized = busy = dirty = false;
+        initialized = busy = dirty = conflict = false;
         setDocument({});
         provenance->clear();
         status->setText(QStringLiteral("场次已变化，旧场次内容和未保存编辑已清空。请离会前保存或导出。"));
@@ -125,14 +129,39 @@ void MeetingMinutesDialog::setDocument(const QJsonObject& value)
     populating = false;
 }
 
+void MeetingMinutesDialog::markEdited()
+{
+    if (populating) return;
+    if (!dirty && !conflict && remoteRevision<=revision)
+        status->setText(QStringLiteral("本地修改尚未共享，保存后本场成员可见。"));
+    dirty = true;
+    updateControls();
+}
+
 void MeetingMinutesDialog::updateControls()
 {
     const bool editable = connected && permission && initialized && !busy && pendingSave.isEmpty() && source.value("id").toInteger() > 0;
     title->setReadOnly(!editable);
-    for (auto* edit : sections) edit->setReadOnly(!editable);
+    for (int index=0;index<sections.size();++index) {
+        auto* edit=sections[index];
+        edit->setReadOnly(!editable);
+        edit->setPlaceholderText(!editable ? "此部分暂无内容" :
+            index==3 ? "列出任务、负责人和期限；没有约定的内容请标记为待确认。" : "填写"+minutesTitles[index]+"，没有明确内容可留空。");
+        if (edit->isVisibleTo(this))
+            countLabel->setText(QString("%1 / 4000 字").arg(edit->toPlainText().toUcs4().size()));
+    }
+    provenance->setVisible(!provenance->text().isEmpty());
+    const bool outdated = conflict || (remoteRevision>revision && dirty && pendingSave.isEmpty());
+    const QString state = outdated ? "版本冲突 · 请先导出再刷新" :
+        !pendingSave.isEmpty() ? (busy ? "保存中" : "保存待确认") : dirty ? "未保存" :
+        revision>0 ? "已保存" : "尚无共享版本";
+    const QString version = revision>0 ? QString(" · v%1").arg(revision) : QString();
+    revisionLabel->setText(connected ? room+version+" · "+state+(permission?"":" · 只读") : "未连接到会议");
+    draftButton->setText(candidate.value("id").toInteger()>0 ?
+        QString("从 #%1 起草").arg(candidate.value("id").toInteger()) : QString("从总结起草"));
     refreshButton->setEnabled(connected && !busy);
-    draftButton->setEnabled(connected && permission && initialized && !busy && pendingSave.isEmpty() && candidate.value("id").toInteger() > 0);
-    saveButton->setEnabled(connected && permission && initialized && !busy && (dirty || !pendingSave.isEmpty()) && source.value("id").toInteger() > 0);
+    draftButton->setEnabled(connected && permission && initialized && !busy && !outdated && pendingSave.isEmpty() && candidate.value("id").toInteger() > 0);
+    saveButton->setEnabled(connected && permission && initialized && !busy && !outdated && (dirty || !pendingSave.isEmpty()) && source.value("id").toInteger() > 0);
     saveButton->setText(pendingSave.isEmpty() ? QStringLiteral("保存共享纪要") : QStringLiteral("重试同一保存"));
     exportButton->setEnabled(connected && initialized && source.value("id").toInteger() > 0);
 }
@@ -140,15 +169,15 @@ void MeetingMinutesDialog::updateControls()
 bool MeetingMinutesDialog::discardChanges()
 {
     if (!dirty && pendingSave.isEmpty()) return true;
-    return QMessageBox::question(this,QStringLiteral("保留本地修改？"),QStringLiteral("本地修改尚未确认保存。建议先导出副本；刷新或重新起草会丢弃这些修改。超时的保存可能已提交。是否继续丢弃？"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No) == QMessageBox::Yes;
+    return QMessageBox::question(this,QStringLiteral("丢弃本地修改？"),QStringLiteral("本地修改尚未确认保存。建议先导出副本；刷新或重新起草会丢弃这些修改。超时的保存可能已提交。是否继续丢弃？"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No) == QMessageBox::Yes;
 }
 
 void MeetingMinutesDialog::reject()
 {
     if (!discardChanges()) return;
     activeRequest.clear(); pendingSave = {}; saved = {}; source = {};
-    revision = 0;
-    initialized = busy = dirty = false;
+    revision = remoteRevision = 0;
+    initialized = busy = dirty = conflict = false;
     setDocument({});
     provenance->clear();
     QDialog::reject();
@@ -157,7 +186,7 @@ void MeetingMinutesDialog::reject()
 void MeetingMinutesDialog::refresh()
 {
     if (!connected || busy || !discardChanges()) return;
-    pendingSave = {}; dirty = false;
+    pendingSave = {}; dirty = conflict = false;
     load();
 }
 
@@ -203,8 +232,8 @@ void MeetingMinutesDialog::startDraft()
     const QString topics = lines("topics");
     setDocument(QJsonObject{{"title",QStringLiteral("组会纪要")},{"progress",lines("progress")},{"problems",topics.isEmpty() ? QString() : QStringLiteral("讨论主题：\n")+topics},{"decisions",lines("decisions")},{"tasks",""},{"open_questions",lines("open_questions")}});
     dirty = true;
-    provenance->setText(QStringLiteral("依据摘要 #%1 起草；来源/覆盖附在导出中。已保存版本不会被自动替换。负责人和期限须人工确认。").arg(source.value("id").toInteger()));
-    status->setText(QStringLiteral("已建立本地草稿，尚未共享。请核对并修改后点击保存；不再次调用模型。"));
+    provenance->setText(QStringLiteral("依据总结 #%1 起草 · 负责人和期限须人工确认。").arg(source.value("id").toInteger()));
+    status->setText(QStringLiteral("核对后保存，本场成员即可查看。不重新调用模型。"));
     updateControls();
 }
 
@@ -238,13 +267,14 @@ bool MeetingMinutesDialog::validRecord(const QJsonObject& record) const
 
 void MeetingMinutesDialog::apply(const QJsonObject& record)
 {
+    conflict = false;
     saved = record;
     source = record.value("source").toObject();
     const auto value = record.value("minutes").toObject();
     revision = value.value("revision").toInteger();
     setDocument(value.value("document").toObject());
     dirty = false;
-    provenance->setText(QStringLiteral("共享版本 v%1 · 编辑者 %2 · %3 · 基于摘要 #%4。人工改写及新增引用未自动校验，需人工核对。").arg(revision).arg(value.value("actor_user").toString(),QDateTime::fromMSecsSinceEpoch(value.value("ts").toInteger()).toString("MM-dd HH:mm:ss")).arg(source.value("id").toInteger()));
+    provenance->setText(QStringLiteral("共享版本 v%1 · %2 于 %3 编辑 · 基于总结 #%4，引用需核对。").arg(revision).arg(value.value("actor_user").toString(),QDateTime::fromMSecsSinceEpoch(value.value("ts").toInteger()).toString("MM-dd HH:mm:ss")).arg(source.value("id").toInteger()));
 }
 
 void MeetingMinutesDialog::receive(const QJsonObject& response)
@@ -256,6 +286,7 @@ void MeetingMinutesDialog::receive(const QJsonObject& response)
         if (remoteRevision > revision) {
             if (!busy && !dirty && pendingSave.isEmpty() && isVisible()) load();
             else status->setText(QStringLiteral("共享纪要已有新版本；不会覆盖本地编辑。可先导出草稿，再刷新对照。"));
+            updateControls();
         }
         return;
     }
@@ -275,7 +306,8 @@ void MeetingMinutesDialog::receive(const QJsonObject& response)
         if (remoteRevision > revision && !dirty) load();
     } else {
         const QString code = response.value("code").toString();
-        if (code == "minutes_conflict") status->setText(QStringLiteral("保存冲突：他人已保存新版本，未覆盖。请先导出本地草稿，再刷新并合并。"));
+        conflict = code == "minutes_conflict";
+        if (conflict) status->setText(QStringLiteral("保存冲突：他人已保存新版本，未覆盖。请先导出本地草稿，再刷新并合并。"));
         else if (code == "minutes_forbidden") status->setText(QStringLiteral("仅当前主持人/联席可保存。可导出本地草稿，或刷新读取共享版本。"));
         else status->setText(QStringLiteral("纪要请求未完成（%1）；保留本地内容。保存结果不明确时请重试同一请求。").arg(code));
         if (code != "minutes_storage_unavailable" && code != "signal_disconnected") { pendingSave = {}; activeRequest.clear(); }

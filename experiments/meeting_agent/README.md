@@ -1,5 +1,18 @@
 # 个人会议助手检查
 
+## 阅读与编辑离线检查
+
+从项目根目录启动 MSVC x64 开发环境，确保 Qt 的 `bin` 已在 `PATH`。以下测试使用合成会议数据和本机模拟服务，不用真实账号或付费模型。
+
+```powershell
+cmake -S experiments/meeting_agent -B build/webrtc/agent-checks -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=D:/QT4.9.0/6.9.0/msvc2022_64
+cmake --build build/webrtc/agent-checks --parallel 3
+Push-Location build/webrtc/agent-checks
+try { .\smartmeet_agent_check.exe -o result.txt,txt | Out-Null; Get-Content result.txt } finally { Pop-Location }
+```
+
+检查 `ui3-*.png`：小窗设置与输入区不重叠，长回答可滚动，窄窗档案能返回，深色纪要的未保存状态可见。测试还覆盖中文选词、停止后的迟到回复、同会议码不同场次、分页、摘要版本选择和纪要冲突。真实双端仍需确认私人问答不会出现在另一端、共享纪要保存后另一端可读。
+
 ## 会议档案与问答收口
 
 工作台修订回归：Python 31 项、Qt 26 项、Go race/vet、真实 MySQL 通过。软件账号一次认证、未入会读取档案、局域网绕过失效代理、重新打开空档案列表刷新、邀请严格解析和正文转义格式均有自动检查。真实 UI 流程验证启动登录、自定会议码、首页/会议并存、关会不登出、重新建会后 RTC 重连、命令行邀请转交及正常退出；不自动启用采集，也不调用收费模型。运行见 [工作台检查](../workbench/README.md)，多人真实音视频和实际回答仍需人工验收。

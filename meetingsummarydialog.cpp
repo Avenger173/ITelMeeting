@@ -1,5 +1,11 @@
 #include "meetingsummarydialog.h"
 #include "meetingminutesdialog.h"
+#include "desktopstyle.h"
+#include "assistanttext.h"
+#include <QComboBox>
+#include <QSignalBlocker>
+#include <QResizeEvent>
+#include <QStyleHints>
 #include <QCheckBox>
 #include <QDateTime>
 #include <QHBoxLayout>
@@ -9,6 +15,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSplitter>
+#include <QScrollBar>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QUuid>
@@ -19,44 +26,61 @@ MeetingSummaryDialog::MeetingSummaryDialog(QWidget* parent) : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("会议总结与纪要"));
     setModal(false);
-    resize(980,700);
-    setMinimumSize(760,540);
-    setStyleSheet(QStringLiteral("QDialog { background:#0b1220; } QLabel,QCheckBox { color:#d8e1ef; } QTextBrowser,QListWidget { background:#111a2b; color:#edf2fb; border:1px solid #31425e; border-radius:8px; padding:10px; selection-background-color:#375a9e; } QPushButton { color:#edf2fb; background:#16233a; border:1px solid #395178; border-radius:8px; min-height:32px; padding:0 12px; } QPushButton:disabled { color:#72829d; } QScrollBar:vertical { background:#0c1320; width:12px; } QScrollBar::handle:vertical { background:#6e86ad; min-height:30px; }"));
     auto* layout = new QVBoxLayout(this);
-    auto* hint = new QLabel(QStringLiteral("会议总结是共享草稿，需人工核对；不含私人问答。会中由主持人/联席生成，会后由原发起人维护；其他参与者可查看。"),this);
-    hint->setWordWrap(true);
-    layout->addWidget(hint);
+    layout->setContentsMargins(16,12,16,14);
+    layout->setSpacing(10);
     auto* actions = new QHBoxLayout;
-    refreshButton = new QPushButton(QStringLiteral("刷新已保存摘要"),this);
-    generateButton = new QPushButton(QStringLiteral("生成/更新会议总结"),this);
-    minutesButton = new QPushButton(QStringLiteral("会议纪要"),this);
-    minutesButton->setObjectName("summaryMinutesButton");
-    refreshButton->setObjectName("summaryRefreshButton");
-    generateButton->setObjectName("summaryGenerateButton");
-    showSources = new QCheckBox(QStringLiteral("显示引用片段"),this);
-    showSources->setObjectName("summaryShowSources");
+    actions->addWidget(DesktopStyle::label("会议总结","heading",this),1);
+    refreshButton = DesktopStyle::button("刷新版本","summaryRefreshButton","link",this);
+    refreshButton->setToolTip("读取最近五个已保存版本，不调用模型");
+    minutesButton = DesktopStyle::button("会议纪要","summaryMinutesButton","outline",this);
     actions->addWidget(refreshButton);
-    actions->addWidget(generateButton);
     actions->addWidget(minutesButton);
-    actions->addWidget(showSources);
-    actions->addStretch();
     layout->addLayout(actions);
-    auto* splitter = new QSplitter(this);
+    contextLabel = DesktopStyle::label("","hint",this);
+    layout->addWidget(contextLabel);
+    compactVersions = new QComboBox(this);
+    compactVersions->setObjectName("summaryVersionPicker");
+    compactVersions->setAccessibleName("总结版本");
+    compactVersions->setMinimumHeight(34);
+    compactVersions->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    layout->addWidget(compactVersions);
+    auto* splitter = new QSplitter(Qt::Horizontal,this);
+    splitter->setChildrenCollapsible(false);
+    splitter->setHandleWidth(10);
     versions = new QListWidget(splitter);
     versions->setObjectName("summaryVersions");
-    versions->setMaximumWidth(260);
+    versions->setAccessibleName("最近五份总结");
+    versions->setMinimumWidth(174);
+    versions->setMaximumWidth(256);
+    versions->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    versions->setSpacing(2);
     content = new QTextBrowser(splitter);
     content->setObjectName("summaryContent");
-    content->setOpenLinks(false);
-    content->setOpenExternalLinks(false);
-    splitter->addWidget(versions);
-    splitter->addWidget(content);
+    content->setAccessibleName("共享总结正文与来源");
+    content->setDocument(new AssistantDocument(content));
     splitter->setStretchFactor(1,1);
+    splitter->setSizes({206,600});
     layout->addWidget(splitter,1);
-    status = new QLabel(QStringLiteral("加入会议后可读取最近 5 份已保存摘要；刷新不调用模型。"),this);
+    auto* footer = new QHBoxLayout;
+    showSources = new QCheckBox("显示引用片段",this);
+    showSources->setObjectName("summaryShowSources");
+    footer->addWidget(showSources);
+    footer->addStretch();
+    generateButton = DesktopStyle::button("生成新总结","summaryGenerateButton","primary",this);
+    footer->addWidget(generateButton);
+    status = DesktopStyle::label("刷新只读取已保存版本，不调用模型。","hint",this);
     status->setObjectName("summaryStatus");
-    status->setWordWrap(true);
     layout->addWidget(status);
+    layout->addLayout(footer);
+    DesktopStyle::setupReadingPane(this,QSize(930,660));
+    connect(compactVersions,&QComboBox::activated,versions,qOverload<int>(&QListWidget::setCurrentRow));
+    connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,this,[this] {
+        auto* scroll = content->verticalScrollBar();
+        const int position = scroll->value();
+        render();
+        scroll->setValue(position);
+    });
     connect(refreshButton,&QPushButton::clicked,this,&MeetingSummaryDialog::refresh);
     connect(minutesButton,&QPushButton::clicked,this,&MeetingSummaryDialog::openMinutes);
     connect(generateButton,&QPushButton::clicked,this,[this]{
@@ -64,7 +88,10 @@ MeetingSummaryDialog::MeetingSummaryDialog(QWidget* parent) : QDialog(parent)
         status->setText(QStringLiteral("正在读取本场快照并生成摘要；成功校验、保存后才会通知成员…"));
         emit generateRequested();
     });
-    connect(versions,&QListWidget::currentRowChanged,this,[this]{ render(); });
+    connect(versions,&QListWidget::currentRowChanged,this,[this](int row) {
+        compactVersions->setCurrentIndex(row);
+        render();
+    });
     connect(showSources,&QCheckBox::toggled,this,[this]{ render(); });
     connect(content,&QTextBrowser::anchorClicked,this,[this](const QUrl& address){
         const QString identity = address.fragment();
@@ -73,6 +100,19 @@ MeetingSummaryDialog::MeetingSummaryDialog(QWidget* parent) : QDialog(parent)
         render();
         content->scrollToAnchor(identity);
     });
+    updateButtons();
+}
+
+bool MeetingSummaryDialog::prepareSessionChange()
+{
+    if (minutesDialog && minutesDialog->isVisible() && !minutesDialog->close()) return false;
+    hide();
+    return true;
+}
+
+void MeetingSummaryDialog::resizeEvent(QResizeEvent* event)
+{
+    QDialog::resizeEvent(event);
     updateButtons();
 }
 
@@ -89,6 +129,8 @@ void MeetingSummaryDialog::setContext(bool available,const QString& nextRoom,con
         refreshAgain = false;
         records = {};
         versions->clear();
+        compactVersions->clear();
+        showSources->setChecked(false);
         content->clear();
         status->setText(connected ? QStringLiteral("当前场次已变化，可刷新读取共享摘要。") : QStringLiteral("已离会，旧场次摘要不再显示。"));
         if (connected && isVisible()) refresh();
@@ -98,11 +140,19 @@ void MeetingSummaryDialog::setContext(bool available,const QString& nextRoom,con
 
 void MeetingSummaryDialog::updateButtons()
 {
+    const bool narrow=width()<qMax(700,DesktopStyle::bodySize()*48);
+    compactVersions->setVisible(narrow && !records.isEmpty());
+    versions->setVisible(!narrow && !records.isEmpty());
+    showSources->setEnabled(!records.isEmpty());
+    contextLabel->setText(!connected ? "未连接到会议" : room+" · 共享给本场成员 · "+
+        (canGenerate ? "生成时会将公开聊天和转写发给模型，不含私人问答。" : "只读，可查看已有版本和导出纪要。"));
+    content->setPlaceholderText(!historyRequest.isEmpty() ? "正在读取共享版本…" :
+        !connected ? "当前场次不可用" : "本场尚无可显示的总结。");
     minutesButton->setEnabled(connected);
     if (minutesDialog) minutesDialog->setContext(connected,room,session,canGenerate);
     refreshButton->setEnabled(connected && historyRequest.isEmpty());
     generateButton->setEnabled(connected && canGenerate && !busy && historyRequest.isEmpty());
-    generateButton->setToolTip(canGenerate ? QStringLiteral("调用配置的大模型，成功后保存并共享给本场成员；不读取私人问答。") : QStringLiteral("仅服务端托管模式的主持人/联席可生成；当前成员可免费刷新已保存版本。"));
+    generateButton->setToolTip(canGenerate ? QStringLiteral("调用配置的大模型，成功后保存并共享给本场成员；不读取私人问答。") : QStringLiteral("会中由主持人或联席生成，会后由原发起人维护。"));
 }
 
 void MeetingSummaryDialog::openMinutes()
@@ -210,17 +260,28 @@ void MeetingSummaryDialog::finishGeneration(const QJsonObject& response)
 
 void MeetingSummaryDialog::rebuild(qint64 selected)
 {
+    const QSignalBlocker block(versions);
     versions->clear();
+    compactVersions->clear();
     int selectedRow = 0;
     for (int index = 0; index < records.size(); ++index) {
         const auto record = records[index].toObject();
         bool complete = true;
         for (const auto& value : record.value("coverage").toArray()) complete = complete && value.toObject().value("text_complete").toBool();
-        auto* item = new QListWidgetItem(QStringLiteral("%1\n%2 · %3").arg(QDateTime::fromMSecsSinceEpoch(record.value("ts").toInteger()).toString("MM-dd HH:mm:ss"),record.value("actor_user").toString(),complete ? QStringLiteral("库内记录已覆盖") : QStringLiteral("部分覆盖")),versions);
+        const auto stamp=QDateTime::fromMSecsSinceEpoch(record.value("ts").toInteger()).toString("MM-dd HH:mm");
+        const auto caption=QString("#%1 · %2").arg(record.value("id").toInteger()).arg(stamp);
+        const auto description=record.value("actor_user").toString()+(complete?" · 已覆盖":" · 部分覆盖");
+        auto* item = new QListWidgetItem(caption+"\n"+description,versions);
+        item->setToolTip(caption+" · "+description);
+        compactVersions->addItem(caption+" · "+description);
         item->setData(Qt::UserRole,record.value("id").toInteger());
         if (record.value("id").toInteger() == selected) selectedRow = index;
     }
-    if (!records.isEmpty()) versions->setCurrentRow(selectedRow);
+    if (!records.isEmpty()) {
+        versions->setCurrentRow(selectedRow);
+        compactVersions->setCurrentIndex(selectedRow);
+    }
+    updateButtons();
     render();
 }
 
@@ -229,10 +290,14 @@ void MeetingSummaryDialog::render()
     const int row = versions->currentRow();
     if (row < 0 || row >= records.size()) { content->clear(); return; }
     const auto record = records[row].toObject();
-    QString html = QStringLiteral("<h2>AI 会议总结 · 待核对</h2><p>按生成时各来源的本场公开记录快照整理；生成期间新增消息可能不在其中。不含私人问答，也不保证所有语音已收录或识别正确。</p>");
+    QString html = QString("<h2>AI 草稿，待核对</h2><p class='meta'>版本 #%1 · %2 · %3</p>"
+                           "<p>仅依据生成时已保存的公开记录，转写可能遗漏或识别有误。</p>")
+        .arg(record.value("id").toInteger())
+        .arg(QDateTime::fromMSecsSinceEpoch(record.value("ts").toInteger()).toString("yyyy-MM-dd HH:mm:ss"),
+             record.value("actor_user").toString().toHtmlEscaped());
     for (const auto& value : record.value("coverage").toArray()) {
         const auto coverage = value.toObject();
-        html += QStringLiteral("<p style='color:#e8c788'>%1：已读 %2 / 快照 %3 条%4；正文截断 %5 条，已读缺口 %6 条</p>").arg(coverage.value("source").toString() == "chat" ? QStringLiteral("聊天") : QStringLiteral("转写")).arg(coverage.value("read_records").toInteger()).arg(coverage.value("through_seq").toInteger()).arg(coverage.value("text_complete").toBool() ? QStringLiteral("（库内记录已覆盖）") : QStringLiteral("（仅部分覆盖，不代表整场）")).arg(coverage.value("truncated_records").toInteger()).arg(coverage.value("gap_records").toInteger());
+        html += QStringLiteral("<p class='meta'>%1：已读 %2 / 快照 %3 条%4；正文截断 %5 条，已读缺口 %6 条</p>").arg(coverage.value("source").toString() == "chat" ? QStringLiteral("聊天") : QStringLiteral("转写")).arg(coverage.value("read_records").toInteger()).arg(coverage.value("through_seq").toInteger()).arg(coverage.value("text_complete").toBool() ? QStringLiteral("（库内记录已覆盖）") : QStringLiteral("（仅部分覆盖，不代表整场）")).arg(coverage.value("truncated_records").toInteger()).arg(coverage.value("gap_records").toInteger());
     }
     const QStringList keys{"topics","progress","decisions","open_questions"};
     const QStringList titles{QStringLiteral("讨论主题"),QStringLiteral("阶段进展"),QStringLiteral("已明确决定"),QStringLiteral("未决问题")};
@@ -248,7 +313,7 @@ void MeetingSummaryDialog::render()
                 html += "<li>"+point.value("text").toString().toHtmlEscaped();
                 for (const auto& reference : point.value("refs").toArray()) {
                     const auto identity = reference.toString();
-                    if (QRegularExpression("^[CT][1-9][0-9]*$").match(identity).hasMatch()) html += QStringLiteral(" <a style='color:#8ac4ff' href='#%1'>[%1]</a>").arg(identity);
+                    if (QRegularExpression("^[CT][1-9][0-9]*$").match(identity).hasMatch()) html += QStringLiteral(" <a href='#%1'>[%1]</a>").arg(identity);
                 }
                 html += "</li>";
             }

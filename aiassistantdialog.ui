@@ -2,348 +2,72 @@
 <ui version="4.0">
  <class>AiAssistantDialog</class>
  <widget class="QDialog" name="AiAssistantDialog">
-  <property name="geometry">
-   <rect>
-    <x>0</x>
-    <y>0</y>
-    <width>700</width>
-    <height>713</height>
-   </rect>
-  </property>
-  <property name="windowTitle">
-   <string>会议助手</string>
-  </property>
-  <property name="styleSheet">
-   <string notr="true">QDialog {
-    background: #0b1220;
-}
-QLabel {
-    color: #d8e1ef;
-}
-QTextEdit, QTextBrowser, QPlainTextEdit {
-    background: #111a2b;
-    color: #edf2fb;
-    border: 1px solid #31425e;
-    border-radius: 10px;
-    padding: 8px;
-    selection-background-color: #375a9e;
-}
-QTextEdit:disabled, QPlainTextEdit:disabled {
-    color: #aab7cb;
-}
-QPushButton {
-    min-height: 34px;
-    border-radius: 10px;
-    border: 1px solid #395178;
-    background: #16233a;
-    color: #edf2fb;
-    padding: 0 14px;
-}
-QPushButton:hover {
-    background: #1d2d49;
-}
-QPushButton:pressed {
-    background: #25395b;
-}
-QPushButton#sendButton {
-    background: #2e7cf6;
-    border: 1px solid #4d93ff;
-    color: white;
-    font-weight: 600;
-}
-QPushButton#sendButton:hover {
-    background: #3b88ff;
-}
-QScrollBar:vertical {
-    background: #0c1320;
-    width: 12px;
-    margin: 2px;
-    border-radius: 6px;
-}
-QScrollBar::handle:vertical {
-    background: #5f7599;
-    min-height: 32px;
-    border-radius: 6px;
-}
-QScrollBar::handle:vertical:hover {
-    background: #7f98c0;
-}
-QScrollBar::add-line:vertical,
-QScrollBar::sub-line:vertical {
-    height: 0px;
-}
-QScrollBar::add-page:vertical,
-QScrollBar::sub-page:vertical {
-    background: transparent;
-}
-QScrollBar:horizontal {
-    background: #0c1320;
-    height: 12px;
-    margin: 2px;
-    border-radius: 6px;
-}
-QScrollBar::handle:horizontal {
-    background: #5f7599;
-    min-width: 32px;
-    border-radius: 6px;
-}
-QScrollBar::handle:horizontal:hover {
-    background: #7f98c0;
-}
-QScrollBar::add-line:horizontal,
-QScrollBar::sub-line:horizontal {
-    width: 0px;
-}
-QScrollBar::add-page:horizontal,
-QScrollBar::sub-page:horizontal {
-    background: transparent;
-}</string>
-  </property>
+  <property name="windowTitle"><string>会议助手</string></property>
   <layout class="QVBoxLayout" name="verticalLayout">
-   <property name="spacing">
-    <number>10</number>
-   </property>
-   <property name="leftMargin">
-    <number>14</number>
-   </property>
-   <property name="topMargin">
-    <number>14</number>
-   </property>
-   <property name="rightMargin">
-    <number>14</number>
-   </property>
-   <property name="bottomMargin">
-    <number>14</number>
-   </property>
+   <property name="spacing"><number>10</number></property>
+   <property name="leftMargin"><number>16</number></property>
+   <property name="topMargin"><number>12</number></property>
+   <property name="rightMargin"><number>16</number></property>
+   <property name="bottomMargin"><number>14</number></property>
    <item>
-    <widget class="QFrame" name="headerFrame">
-     <property name="styleSheet">
-      <string notr="true">QFrame#headerFrame {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #14233b, stop:1 #0f1728);
-    border: 1px solid #2f4569;
-    border-radius: 14px;
-}
-QLabel#titleLabel {
-    color: #f4f7ff;
-    font-size: 20px;
-    font-weight: 700;
-}
-QLabel#subtitleLabel {
-    color: #93a7c4;
-    font-size: 12px;
-}</string>
-     </property>
-     <property name="frameShape">
-      <enum>QFrame::Shape::StyledPanel</enum>
-     </property>
-     <layout class="QVBoxLayout" name="headerLayout">
-      <property name="spacing">
-       <number>4</number>
-      </property>
-      <property name="leftMargin">
-       <number>14</number>
-      </property>
-      <property name="topMargin">
-       <number>14</number>
-      </property>
-      <property name="rightMargin">
-       <number>14</number>
-      </property>
-      <property name="bottomMargin">
-       <number>14</number>
-      </property>
+    <layout class="QHBoxLayout" name="headerLayout" stretch="1,0,0,0">
+     <item><widget class="QLabel" name="titleLabel"><property name="text"><string>会议助手</string></property></widget></item>
+     <item><widget class="QPushButton" name="stageSummaryButton"><property name="text"><string>会议记录</string></property></widget></item>
+     <item><widget class="QPushButton" name="privateSettingsButton">
+      <property name="text"><string>对话设置</string></property>
+      <property name="checkable"><bool>true</bool></property>
+     </widget></item>
+     <item><widget class="QPushButton" name="clearButton"><property name="text"><string>新对话</string></property></widget></item>
+    </layout>
+   </item>
+   <item><widget class="QLabel" name="subtitleLabel"><property name="text"><string>本场 · 仅自己可见</string></property></widget></item>
+   <item>
+    <widget class="QFrame" name="privatePanel">
+     <layout class="QVBoxLayout" name="settingsLayout">
+      <item><widget class="QCheckBox" name="savePrivateHistory"><property name="text"><string>保存本场后续有效问答到服务器</string></property></widget></item>
       <item>
-       <widget class="QLabel" name="titleLabel">
-        <property name="text">
-         <string>会议助手</string>
-        </property>
-       </widget>
+       <layout class="QHBoxLayout" name="historyActions">
+        <item><widget class="QPushButton" name="restorePrivateButton"><property name="text"><string>恢复最近对话</string></property></widget></item>
+        <item><widget class="QPushButton" name="earlierPrivateButton"><property name="text"><string>更早记录</string></property></widget></item>
+        <item><widget class="QPushButton" name="retryPrivateButton"><property name="text"><string>重试保存</string></property></widget></item>
+        <item><spacer name="spacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+       </layout>
       </item>
-      <item>
-       <widget class="QLabel" name="subtitleLabel">
-        <property name="text">
-         <string>回顾讨论、分析问题与梳理待确认事项。个人问答不广播。</string>
-        </property>
-        <property name="wordWrap">
-         <bool>true</bool>
-        </property>
-       </widget>
-      </item>
+      <item><widget class="QLabel" name="privateHistoryStatus"><property name="wordWrap"><bool>true</bool></property></widget></item>
      </layout>
     </widget>
    </item>
+   <item><widget class="QTextBrowser" name="historyPlainTextEdit">
+    <property name="accessibleName"><string>本场私人问答</string></property>
+    <property name="openExternalLinks"><bool>false</bool></property>
+    <property name="openLinks"><bool>false</bool></property>
+   </widget></item>
    <item>
-    <layout class="QHBoxLayout" name="quickPromptLayout">
-     <property name="spacing">
-      <number>8</number>
-     </property>
-     <item>
-      <widget class="QPushButton" name="recapButton">
-       <property name="text">
-        <string>总结讨论</string>
-       </property>
-       <property name="toolTip">
-        <string>填入总结问题，确认后发送；不自动调用模型。</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="analysisButton">
-       <property name="text">
-        <string>分析与建议</string>
-       </property>
-       <property name="toolTip">
-        <string>填入分析问题，要求判断、理由和可执行建议；确认后发送。</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="questionsButton">
-       <property name="text">
-        <string>待确认事项</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="stageSummaryButton">
-       <property name="text">
-        <string>阶段摘要</string>
-       </property>
-       <property name="toolTip">
-        <string>浏览本场共享摘要；主持人/联席可按需生成，不读取私人问答。</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <spacer name="quickPromptSpacer">
-       <property name="orientation">
-        <enum>Qt::Orientation::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <widget class="QLabel" name="assistantHintLabel">
-     <property name="styleSheet">
-      <string notr="true">color:#c5d2e7;background:#111927;border:1px solid #2d3f5d;border-radius:10px;padding:10px 12px;</string>
-     </property>
-     <property name="text">
-      <string>会议事实附来源；助手分析不等于会议结论。</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
+    <widget class="QWidget" name="quickPrompts">
+     <layout class="QHBoxLayout" name="quickPromptLayout">
+      <property name="leftMargin"><number>0</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>0</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+      <item><widget class="QPushButton" name="recapButton"><property name="text"><string>回顾讨论</string></property></widget></item>
+      <item><widget class="QPushButton" name="analysisButton"><property name="text"><string>分析与建议</string></property></widget></item>
+      <item><widget class="QPushButton" name="questionsButton"><property name="text"><string>待确认事项</string></property></widget></item>
+     </layout>
     </widget>
    </item>
+   <item><widget class="QLabel" name="assistantHintLabel"><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><widget class="QTextEdit" name="promptTextEdit">
+    <property name="accessibleName"><string>输入本场会议问题</string></property>
+    <property name="placeholderText"><string>输入问题，Enter 发送，Shift+Enter 换行</string></property>
+    <property name="acceptRichText"><bool>false</bool></property>
+    <property name="tabChangesFocus"><bool>true</bool></property>
+   </widget></item>
    <item>
-    <widget class="QLabel" name="historyLabel">
-     <property name="styleSheet">
-      <string notr="true">color:#90a3c1;font-size:12px;font-weight:600;padding-left:2px;</string>
-     </property>
-     <property name="text">
-      <string>问答记录</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QTextBrowser" name="historyPlainTextEdit">
-     <property name="minimumSize">
-      <size>
-       <width>0</width>
-       <height>300</height>
-      </size>
-     </property>
-     <property name="readOnly">
-      <bool>true</bool>
-     </property>
-     <property name="openLinks">
-      <bool>false</bool>
-     </property>
-     <property name="openExternalLinks">
-      <bool>false</bool>
-     </property>
-     <property name="placeholderText">
-      <string>这里会显示你的提问、AI 的回答，以及等待中的“思考中…”提示。</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QTextEdit" name="promptTextEdit">
-     <property name="minimumSize">
-      <size>
-       <width>0</width>
-       <height>82</height>
-      </size>
-     </property>
-     <property name="maximumSize">
-      <size>
-       <width>16777215</width>
-       <height>118</height>
-      </size>
-     </property>
-     <property name="acceptRichText">
-      <bool>false</bool>
-     </property>
-     <property name="placeholderText">
-      <string>在这里提问。Enter 发送，Shift+Enter 换行。</string>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="bottomLayout">
-     <property name="spacing">
-      <number>8</number>
-     </property>
-     <item>
-      <widget class="QLabel" name="statusLabel">
-       <property name="styleSheet">
-        <string notr="true">color:#9bb0cf;</string>
-       </property>
-       <property name="text">
-        <string>状态：就绪</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <spacer name="horizontalSpacer">
-       <property name="orientation">
-        <enum>Qt::Orientation::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-     <item>
-      <widget class="QPushButton" name="clearButton">
-       <property name="text">
-        <string>清空记录</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="sendButton">
-       <property name="minimumSize">
-        <size>
-         <width>110</width>
-         <height>36</height>
-        </size>
-       </property>
-       <property name="text">
-        <string>发送提问</string>
-       </property>
-      </widget>
-     </item>
+    <layout class="QHBoxLayout" name="bottomLayout" stretch="0,1,0,0">
+     <item><widget class="QPushButton" name="quickToggle"><property name="text"><string>快捷提问</string></property><property name="checkable"><bool>true</bool></property></widget></item>
+     <item><widget class="QLabel" name="statusLabel"><property name="wordWrap"><bool>true</bool></property></widget></item>
+     <item><widget class="QPushButton" name="cancelButton"><property name="text"><string>停止等待</string></property></widget></item>
+     <item><widget class="QPushButton" name="sendButton"><property name="text"><string>发送</string></property></widget></item>
     </layout>
    </item>
   </layout>

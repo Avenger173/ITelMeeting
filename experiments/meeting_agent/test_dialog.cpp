@@ -8,8 +8,13 @@
 #include "../../assistanttext.h"
 #include "../../avatarstore.h"
 #include <QPlainTextEdit>
+#include <QInputMethodEvent>
+#include <QStyleHints>
+#include <QScrollBar>
+#include <QScreen>
 #include <QLineEdit>
 #include <QLabel>
+#include <QMessageBox>
 #include <QNetworkProxy>
 #include <QtCore/qscopeguard.h>
 #include <QTemporaryDir>
@@ -42,6 +47,10 @@ class AgentDialogTest : public QObject {
 private:
     QVariant savedMode;
     bool modeExisted = false;
+    static void resizeToFit(QWidget& window, const QSize& requested) {
+        window.resize(requested.boundedTo(window.screen()->availableGeometry().size()-QSize(32,76)));
+    }
+
     void configure(AiAssistantDialog& dialog, int port) {
         dialog.configureAssistant(true,QString("http://127.0.0.1:%1").arg(port),"AI",10000);
         dialog.setSessionContext("local","room","alice","room_alice");
@@ -466,6 +475,250 @@ private slots:
         auto* display=dialog.findChild<QTextBrowser*>();const auto original=display->toPlainText();QVERIFY(original.contains("shared-only-record"));
         dialog.finishGeneration(QJsonObject{{"type","ai_error"},{"code","ai_service_unavailable"}});QCOMPARE(display->toPlainText(),original);
     }
+    void assistantCompositionCancellationAndNarrowLayout() {
+        AiAssistantDialog dialog;
+        configure(dialog,9);
+        dialog.setServerManaged(true);
+        dialog.resize(460,420);
+        dialog.show();
+        QSignalSpy requests(&dialog,&AiAssistantDialog::requestServerAnswer);
+        auto* edit=dialog.findChild<QTextEdit*>("promptTextEdit");
+        auto* quick=dialog.findChild<QWidget*>("quickPrompts");
+        auto* cancel=dialog.findChild<QPushButton*>("cancelButton");
+        auto* history=dialog.findChild<QTextBrowser*>("historyPlainTextEdit");
+        auto* settings=dialog.findChild<QPushButton*>("privateSettingsButton");
+        QVERIFY(quick->isVisible());
+        settings->click();
+        QVERIFY(!quick->isVisible());
+        QVERIFY(!dialog.findChild<QCheckBox*>("savePrivateHistory")->isChecked());
+        QTest::qWait(60);
+        QVERIFY(!edit->isVisible());
+        auto* restore=dialog.findChild<QPushButton*>("restorePrivateButton");
+        auto* note=dialog.findChild<QLabel*>("privateHistoryStatus");
+        QVERIFY(restore->geometry().bottom()<note->geometry().top());
+        QVERIFY(dialog.grab().save("ui3-settings.png"));
+        settings->click();
+        edit->setFocus();
+        const int normal=edit->height();
+        edit->setPlainText("问题一\n问题二\n问题三\n问题四\n问题五\n问题六");
+        QTRY_VERIFY(edit->height()>normal);
+        const int expanded=edit->height();
+        edit->append("问题七\n问题八\n问题九");
+        QCOMPARE(edit->height(),expanded);
+        QVERIFY(!quick->isVisible());
+        QVERIFY(dialog.rect().contains(dialog.findChild<QPushButton*>("sendButton")->geometry()));
+        edit->setPlainText("刚刚确定了哪些任务？");
+        QTRY_COMPARE(edit->height(),normal);
+        QInputMethodEvent preedit("ren", {});
+        QApplication::sendEvent(edit,&preedit);
+        QTest::keyClick(edit,Qt::Key_Return);
+        QCOMPARE(requests.count(),0);
+        QInputMethodEvent commit;
+        commit.setCommitString("人");
+        QApplication::sendEvent(edit,&commit);
+        QTest::keyClick(edit,Qt::Key_Return,Qt::ShiftModifier);
+        QCOMPARE(requests.count(),0);
+        const auto prompt=edit->toPlainText().trimmed();
+        QTest::keyClick(edit,Qt::Key_Return);
+        QCOMPARE(requests.count(),1);
+        QVERIFY(cancel->isVisible());
+        QVERIFY(!quick->isVisible());
+        cancel->click();
+        QCOMPARE(edit->toPlainText(),prompt);
+        auto reply=requests.last().first().toJsonObject();
+        reply["type"]="ai_answer";
+        reply["answer"]="late-response";
+        dialog.receiveServerAnswer(reply);
+        QVERIFY(!history->toPlainText().contains("late-response"));
+        QTest::keyClick(edit,Qt::Key_Return);
+        QCOMPARE(requests.size(),2);
+        reply=requests.last().first().toJsonObject();
+        reply["type"]="ai_answer";
+        reply["ok"]=true;
+        reply["answer_status"]="answered";
+        reply["answer"]="**下一步**\n\n- 对照实验结果 [T1]\n- 确认评测时间\n\n这是建议，不是会议决定。";
+        reply["coverage"]=QJsonArray{QJsonObject{{"source","transcript"},{"read_records",8},{"through_seq",16},{"gap_records",1}}};
+        dialog.receiveServerAnswer(reply);
+        QVERIFY(history->toPlainText().contains("缺口"));
+        resizeToFit(dialog,{680,640});
+        QTest::qWait(60);
+        QVERIFY(dialog.grab().save("ui3-assistant.png"));
+        dialog.setMeetingContext(true,"different-session");
+        QVERIFY(edit->toPlainText().isEmpty());
+        QVERIFY(!history->toPlainText().contains("对照实验"));
+    }
+
+    void archiveNarrowNavigationAndScopedActions() {
+        MeetingArchiveWidget page;
+        page.setWorkspaceOnly();
+        QSignalSpy requests(&page,&MeetingArchiveWidget::request);
+        page.setExternal(true,"owner");
+        auto response=requests.last().first().toJsonObject();
+        response["type"]="archive_list";
+        response["has_more"]=true;
+        response["meetings"]=QJsonArray{
+            QJsonObject{{"room","192170"},{"owner","林夏"},{"session_id","session-a"},{"state","active"},{"started_ms",1773654236013LL}},
+            QJsonObject{{"room","192170"},{"owner","陈明"},{"session_id","session-b"},{"state","ended"},{"started_ms",1773653236013LL}}};
+        page.receive(response);
+        resizeToFit(page,{980,580});
+        page.show();
+        auto* list=page.findChild<QListWidget*>("archiveMeetings");
+        auto* tabs=page.findChild<QTabWidget*>("archiveTabs");
+        auto* back=page.findChild<QPushButton*>("archiveBack");
+        auto* attach=page.findChild<QPushButton*>("archiveAttach");
+        auto* more=page.findChild<QPushButton*>("archiveMore");
+        auto* documents=page.findChild<QPushButton*>("archiveDocuments");
+        QVERIFY(!page.findChild<QLineEdit*>("archiveUsername")->isVisible());
+        QVERIFY(!tabs->isVisible());
+        auto* older=page.findChild<QPushButton*>("archiveEarlier");
+        older->click();
+        auto olderPage=requests.last().first().toJsonObject();
+        QCOMPARE(olderPage.value("before_session").toString(),QString("session-b"));
+        const auto count=requests.count();
+        older->click();
+        QCOMPARE(requests.count(),count);
+        QVERIFY(page.selectSession("session-a"));
+        olderPage["meetings"]=QJsonArray{QJsonObject{{"room","192170"},{"session_id","session-c"},{"state","ended"},{"started_ms",1773652236013LL}}};
+        page.receive(olderPage);
+        QCOMPARE(list->count(),3);
+        QCOMPARE(list->currentRow(),0);
+        QVERIFY(!older->isVisible());
+        QVERIFY(!back->isVisible());
+        QVERIFY(tabs->isVisible() && list->isVisible());
+        tabs->setCurrentIndex(1);
+        auto stale=requests.last().first().toJsonObject();
+        tabs->setCurrentIndex(2);
+        response=requests.last().first().toJsonObject();
+        response["type"]="archive_detail";
+        QJsonArray messages;
+        for(int index=1;index<=24;++index)
+            messages.append(QJsonObject{{"seq",index},{"user",index%2?"陈明":"林夏"},{"start_ms",1773654236013LL+index*1000},{"content","对照实验记录 <图片>"}});
+        response["data"]=QJsonObject{{"messages",messages},{"has_more",true},{"next_seq",24}};
+        page.receive(response);
+        QTRY_VERIFY(more->isVisible());
+        QVERIFY(!attach->isVisible());
+        QVERIFY(!documents->isVisible());
+        QTest::qWait(50);
+        QVERIFY(page.grab().save("ui3-archives.png"));
+        page.resize(480,420);
+        QTRY_VERIFY(back->isVisible());
+        QVERIFY(!list->isVisible());
+        auto* view=page.findChild<QTextBrowser*>("archiveSection2");
+        auto* scroll=view->verticalScrollBar();
+        QTRY_VERIFY(scroll->maximum()>100);
+        scroll->setValue(90);
+        back->click();
+        QTRY_VERIFY(list->isVisible());
+        QCOMPARE(list->currentRow(),0);
+        const int before=requests.size();
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,{},list->visualItemRect(list->item(0)).center());
+        QTRY_VERIFY(tabs->isVisible());
+        QCOMPARE(tabs->currentIndex(),2);
+        QCOMPARE(requests.size(),before);
+        QCOMPARE(scroll->value(),90);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        const auto text=view->toPlainText();
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+        QTest::qWait(60);
+        QGuiApplication::styleHints()->unsetColorScheme();
+        QTest::qWait(60);
+        QCOMPARE(view->toPlainText(),text);
+        QCOMPARE(scroll->value(),90);
+        QCOMPARE(requests.size(),before);
+#endif
+        more->click();
+        QCOMPARE(requests.last().first().toJsonObject().value("after").toInt(),24);
+        tabs->setCurrentIndex(5);
+        QVERIFY(attach->isVisible());
+        QVERIFY(!more->isVisible());
+        tabs->setCurrentIndex(1);
+        stale["type"]="archive_detail";
+        stale["data"]=QJsonObject{{"messages",QJsonArray{QJsonObject{{"content","stale chat"}}}}};
+        page.receive(stale);
+        auto* chat=page.findChild<QTextBrowser*>("archiveSection1");
+        QVERIFY(!chat->toPlainText().contains("stale chat"));
+        response=requests.last().first().toJsonObject();
+        response["type"]="archive_error";
+        response["code"]="storage_unavailable";
+        page.receive(response);
+        QVERIFY(chat->placeholderText().contains("刷新"));
+        tabs->setCurrentIndex(3);
+        QVERIFY(documents->isVisible());
+        QVERIFY(!attach->isVisible());
+        QVERIFY(!documents->isEnabled());
+        response=requests.last().first().toJsonObject();
+        response["type"]="archive_detail";
+        response["data"]=QJsonObject{{"summaries",QJsonArray{savedSummary()}},{"can_edit",false}};
+        page.receive(response);
+        QVERIFY(documents->isEnabled());
+        QTest::qWait(40);
+        QVERIFY(page.grab().save("ui3-narrow.png"));
+        resizeToFit(page,{980,580});
+        QTRY_VERIFY(list->isVisible());
+        QCOMPARE(list->currentRow(),0);
+        QCOMPARE(tabs->currentIndex(),3);
+        page.setExternal(false);
+        QVERIFY(!tabs->isVisible());
+        QVERIFY(!view->toPlainText().contains("对照实验"));
+    }
+
+    void compactVersionPickerAndUnsavedMinutes() {
+        MeetingSummaryDialog dialog;
+        QSignalSpy requests(&dialog,&MeetingSummaryDialog::requestHistory);
+        QSignalSpy minutes(&dialog,&MeetingSummaryDialog::requestMinutes);
+        dialog.setContext(true,"192170","session",true,false);
+        dialog.resize(480,420);
+        dialog.openSummary();
+        auto reply=requests.last().first().toJsonObject();
+        reply["type"]="meeting_summary_history";
+        auto latest=savedSummary();
+        latest["id"]=2;
+        reply["summaries"]=QJsonArray{latest,savedSummary()};
+        dialog.receive(reply);
+        auto* picker=dialog.findChild<QComboBox*>("summaryVersionPicker");
+        QVERIFY(picker->isVisible());
+        QCOMPARE(picker->count(),2);
+        QVERIFY(QMetaObject::invokeMethod(picker,"activated",Q_ARG(int,1)));
+        auto* body=dialog.findChild<QTextBrowser*>("summaryContent");
+        QVERIFY(body->toPlainText().contains("版本 #1"));
+        resizeToFit(dialog,{890,640});
+        QTRY_VERIFY(!picker->isVisible());
+        QCOMPARE(dialog.findChild<QListWidget*>("summaryVersions")->currentRow(),1);
+        dialog.findChild<QPushButton*>("summaryMinutesButton")->click();
+        auto* draft=dialog.findChild<MeetingMinutesDialog*>();
+        auto record=minutes.last().first().toJsonObject();
+        record["type"]="meeting_minutes";
+        record["record"]=QJsonValue::Null;
+        draft->receive(record);
+        draft->findChild<QPushButton*>("minutesDraftButton")->click();
+        QVERIFY(draft->findChild<QLabel*>("minutesRevision")->text().contains("未保存"));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+        const auto resetTheme=qScopeGuard([] { QGuiApplication::styleHints()->unsetColorScheme(); });
+#endif
+        draft->resize(480,420);
+        QTest::qWait(50);
+        QVERIFY(draft->grab().save("ui3-draft.png"));
+        auto* save=draft->findChild<QPushButton*>("minutesSaveButton");
+        QVERIFY(save->isEnabled());
+        QVERIFY(draft->rect().contains(save->geometry()));
+        draft->receive(QJsonObject{{"type","meeting_minutes_updated"},{"room","192170"},{"session_id","session"},{"revision",1}});
+        QVERIFY(!save->isEnabled());
+        QVERIFY(draft->findChild<QLabel*>("minutesRevision")->text().contains("版本冲突"));
+        const bool original=QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto resetDialogs=qScopeGuard([original]{ QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs,original); });
+        QTimer::singleShot(0,draft,[] {
+            if(auto* box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::No)->click();
+        });
+        QVERIFY(!dialog.prepareSessionChange());
+        QVERIFY(draft->isVisible());
+        QCOMPARE(draft->findChild<QLineEdit*>()->text(),QString("组会纪要"));
+        dialog.setContext(false,{}, {},false,false);
+        QVERIFY(!save->isEnabled());
+    }
+
     void oneAssistantIgnoresOldModeAndQuickPromptsDoNotAutoSend() {
         QSettings settings("SmartMeet","SmartMeet");
         settings.setValue("ai/mode","project");

@@ -6,7 +6,11 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QScreen>
 #include <QStyleHints>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QTextBrowser>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -116,6 +120,70 @@ void apply(QWidget* root)
     )").arg(qRound(body * 1.65)).arg(qRound(body * 1.25)).arg(body - 1).arg(body + 2));
     for (auto* action : root->findChildren<QAction*>("clearField"))
         action->setIcon(icon(Symbol::Clear, theme.secondary));
+}
+
+void setupReadingPane(QWidget* root, const QSize& preferred)
+{
+    root->setProperty("readingPane", true);
+    root->setAttribute(Qt::WA_StyledBackground);
+    for (auto* button : root->findChildren<QPushButton*>()) {
+        button->setAutoDefault(false);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setMinimumHeight(34);
+    }
+    for (auto* tabs : root->findChildren<QTabWidget*>()) {
+        tabs->setDocumentMode(true);
+        tabs->tabBar()->setExpanding(true);
+        tabs->tabBar()->setUsesScrollButtons(true);
+    }
+    auto refresh = [root] {
+        apply(root);
+        const auto theme = colors();
+        root->setStyleSheet(root->styleSheet() + QStringLiteral(R"(
+            QWidget[readingPane="true"] { background:%1; }
+            QFrame[role="sheet"] { background:%2; border-radius:12px; }
+            QCheckBox { color:%3; spacing:7px; min-height:28px; }
+            QTextBrowser, QTextEdit, QPlainTextEdit, QListWidget { background:%2; color:%3; border:none;
+                selection-background-color:%5; selection-color:%2; placeholder-text-color:%4; padding:8px; border-radius:10px; }
+            QTextEdit#promptTextEdit, QPlainTextEdit { border:1px solid %4; padding:7px 10px; }
+            QTextEdit#promptTextEdit:focus, QPlainTextEdit:focus { border:2px solid %5; padding:6px 9px; }
+            QPlainTextEdit:read-only { border-color:%6; }
+            QListWidget { padding:4px; }
+            QListWidget::item { padding:8px; border-radius:7px; border-left:3px solid transparent; }
+            QListWidget::item:hover, QTabBar::tab:hover { background:%6; }
+            QListWidget::item:selected { background:%7; color:%3; border-left-color:%5; }
+            QTabWidget::pane, QTabBar { background:%2; border:none; }
+            QTabBar::tab { color:%4; background:%2; padding:10px 9px; border-bottom:2px solid transparent; }
+            QTabBar::tab:selected { color:%5; font-weight:600; border-color:%5; }
+            QPushButton:checked { background:%7; color:%5; }
+            QPushButton[role="primary"]:disabled { background:%7; color:%4; }
+            QPushButton[role="link"]:disabled { color:%4; }
+            QSplitter::handle { background:%1; }
+            QSplitter::handle:hover { background:%7; }
+        )").arg(theme.canvas.name(),theme.surface.name(),theme.text.name(),theme.secondary.name(),
+                theme.accent.name(),theme.tint(7).name(),theme.tint(15).name()));
+        for (auto* browser : root->findChildren<QTextBrowser*>()) {
+            if (browser->window() != root->window()) continue;
+            browser->setOpenExternalLinks(false);
+            browser->setOpenLinks(false);
+            browser->document()->setDocumentMargin(8);
+            browser->document()->setDefaultStyleSheet(QStringLiteral(R"(
+                p { margin:5px 0 9px; line-height:135%; }
+                h2, h3 { margin:12px 0 6px; }
+                li { margin-bottom:5px; }
+                a { color:%1; }
+                .meta { color:%2; font-size:%4px; }
+                .speaker { color:%1; margin:16px 0 4px; font-weight:600; }
+                pre, code { background-color:%3; }
+            )").arg(theme.accent.name(),theme.secondary.name(),theme.tint(9).name()).arg(bodySize()-1));
+        }
+    };
+    refresh();
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, root, refresh);
+    if (preferred.isValid()) {
+        root->setMinimumSize(440,360);
+        root->resize(preferred.boundedTo(root->screen()->availableGeometry().size()-QSize(32,76)));
+    }
 }
 
 void addClearAction(QLineEdit* field)

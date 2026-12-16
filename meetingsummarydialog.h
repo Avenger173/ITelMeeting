@@ -10,6 +10,7 @@ class QListWidget;
 class QTextBrowser;
 class QPushButton;
 class QCheckBox;
+class QComboBox;
 class MeetingMinutesDialog;
 
 class MeetingSummaryDialog : public QDialog {
@@ -18,6 +19,7 @@ public:
     explicit MeetingSummaryDialog(QWidget* parent = nullptr);
     void setContext(bool connected,const QString& room,const QString& session,bool canGenerate,bool busy);
     void openSummary();
+    bool prepareSessionChange();
     void receive(const QJsonObject& response);
     void finishGeneration(const QJsonObject& response);
 signals:
@@ -25,6 +27,7 @@ signals:
     void requestMinutes(const QJsonObject& request);
     void generateRequested();
 private:
+    void resizeEvent(QResizeEvent* event) override;
     void refresh();
     void rebuild(qint64 selected = 0);
     void render();
@@ -32,6 +35,8 @@ private:
     bool validRecord(const QJsonObject& record) const;
     void openMinutes();
     QLabel* status = nullptr;
+    QLabel* contextLabel = nullptr;
+    QComboBox* compactVersions = nullptr;
     QListWidget* versions = nullptr;
     QTextBrowser* content = nullptr;
     QPushButton* refreshButton = nullptr;
